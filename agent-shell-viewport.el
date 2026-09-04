@@ -1368,8 +1368,9 @@ When FORCE-REFRESH is non-nil, recalculate and update cache."
   (agent-shell-viewport--ensure-buffer)
   (if (and (not force-refresh) agent-shell-viewport--position-cache)
       agent-shell-viewport--position-cache
-    (let ((position (with-current-buffer (agent-shell-viewport--shell-buffer)
-                      (shell-maker-history-position))))
+    (let ((position (when-let* ((shell-buffer (agent-shell-viewport--shell-buffer)))
+                      (with-current-buffer shell-buffer
+                        (shell-maker-history-position)))))
       (setq agent-shell-viewport--position-cache position)
       position)))
 
