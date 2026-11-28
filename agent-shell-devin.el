@@ -161,7 +161,7 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
                                  (acp-make-authenticate-request :method-id "devin-browser"))
    :client-maker (lambda (buffer)
                    (agent-shell-devin-make-client :buffer buffer))
-   :install-instructions "Install the Devin CLI and ensure `devin acp' is available. See https://docs.devin.ai/cli for installation."))
+   :install-instructions "See https://docs.devin.ai/cli for installation."))
 
 ;;;###autoload
 (defun agent-shell-devin-start-agent ()
@@ -176,21 +176,22 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
 Uses `agent-shell-devin-authentication' for authentication configuration."
   (unless buffer
     (error "Missing required argument: :buffer"))
-  (let ((api-key (agent-shell-devin--resolve-secret
-                  (map-elt agent-shell-devin-authentication :api-key))))
-    (agent-shell--make-acp-client :command (car agent-shell-devin-acp-command)
-                                  :command-params (cdr agent-shell-devin-acp-command)
-                                  :environment-variables (append
-                                                          (cond
-                                                           ((or (map-elt agent-shell-devin-authentication :none)
-                                                                (map-elt agent-shell-devin-authentication :login))
-                                                            nil)
-                                                           (api-key
-                                                            (list (format "WINDSURF_API_KEY=%s" api-key)))
-                                                           (t
-                                                            (error "Missing Devin authentication (see agent-shell-devin-authentication)")))
-                                                          agent-shell-devin-environment)
-                                  :context-buffer buffer)))
+  (agent-shell--make-acp-client :command (car agent-shell-devin-acp-command)
+                                :command-params (cdr agent-shell-devin-acp-command)
+                                :environment-variables (append
+                                                        (cond
+                                                         ((or (map-elt agent-shell-devin-authentication :none)
+                                                              (map-elt agent-shell-devin-authentication :login))
+                                                          nil)
+                                                         ((map-elt agent-shell-devin-authentication :api-key)
+                                                          (list (format "WINDSURF_API_KEY=%s"
+                                                                        (or (agent-shell-devin--resolve-secret
+                                                                             (map-elt agent-shell-devin-authentication :api-key))
+                                                                            (user-error "Please set your `agent-shell-devin-authentication'")))))
+                                                         (t
+                                                          (user-error "Please set your `agent-shell-devin-authentication'")))
+                                                        agent-shell-devin-environment)
+                                :context-buffer buffer))
 
 (defun agent-shell-devin--resolve-secret (value)
   "Resolve VALUE to a string.
