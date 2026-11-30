@@ -88,6 +88,7 @@ We now have a handful of additional packages to extend the =agent-shell= experie
 
 - [[https://github.com/xenodium/emacs-skills][emacs-skills]]: Claude Agent skills for Emacs.
 - [[https://github.com/ElleNajt/agent-shell-to-go][agent-shell-to-go]]: Interact with =agent-shell= sessions from your mobile or any other device via Slack.
+- [[https://github.com/guibor/agent-shell-dot][agent-shell-dot]]: Talk to a paired ChatGPT Dot from =agent-shell= through a self-hosted bridge.
 - [[https://github.com/Embedded-Focus/agent-circus][agent-circus]]: Run AI coding agents in sandboxed Docker containers.
 - [[https://github.com/cmacrae/agent-shell-sidebar][agent-shell-sidebar]]: A sidebar add-on for =agent-shell=.
 - [[https://github.com/dcluna/agent-shell-bookmark][agent-shell-bookmark]]: Bookmark support for agent-shell sessions.
