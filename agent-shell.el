@@ -3837,7 +3837,7 @@ Clears STATE's `:expanded-activity-group'."
                             (map-nested-elt acp-notification '(params update)))
                            "\n\n"))
                   (diff-text (agent-shell--format-diffs-as-text diffs))
-                  (body-text (agent-shell--truncate-tool-output-lines
+                  (body-text (agent-shell--truncate-tool-lines
                               (if diff-text
                                   (concat output "\n\n" diff-text)
                                 output)))
@@ -3878,7 +3878,9 @@ Clears STATE's `:expanded-activity-group'."
                     ;; Prepend fenced command to body for Bash-like
                     ;; tools.
                     (command-block (when saved-command
-                                     (concat "```console\n" saved-command "\n```")))
+                                     (concat "```console\n"
+                                             (agent-shell--truncate-tool-lines saved-command)
+                                             "\n```")))
                     ;; For tools without a `command' parameter such
                     ;; as MCP tools, render the input parameters
                     ;; above the body so the user can inspect
@@ -3896,7 +3898,8 @@ Clears STATE's `:expanded-activity-group'."
                                             (not saved-command)
                                             (not (agent-shell-elicitation--questionnaire-p
                                                   saved-input)))
-                                   (agent-shell--format-tool-call-input saved-input))))
+                                   (agent-shell--truncate-tool-lines
+                                    (agent-shell--format-tool-call-input saved-input)))))
                (agent-shell--update-fragment
                 :state state
                 :block-id (map-nested-elt acp-notification '(params update toolCallId))
@@ -9506,32 +9509,32 @@ Example:
               ((seq-contains-p image-file-name-extensions extension)))
     (agent-shell--data-to-cache-file data extension)))
 
-(defconst agent-shell--tool-output-max-line-length 32768
-  "Maximum number of characters in a displayed tool output line.
+(defconst agent-shell--tool-max-line-length 32768
+  "Maximum number of characters in a displayed tool call line.
 
 Longer lines make redisplay and vertical motion crawl (see
 https://github.com/xenodium/agent-shell/issues/839).")
 
-(defconst agent-shell--tool-output-truncation-context-length 200
-  "Number of characters kept at each end of a truncated tool output line.")
+(defconst agent-shell--tool-truncation-context-length 200
+  "Number of characters kept at each end of a truncated tool call line.")
 
-(defun agent-shell--truncate-tool-output-lines (output)
-  "Shorten long lines in tool OUTPUT while preserving line breaks.
+(defun agent-shell--truncate-tool-lines (text)
+  "Shorten long lines in tool call TEXT while preserving line breaks.
 
-Lines longer than `agent-shell--tool-output-max-line-length' keep
-`agent-shell--tool-output-truncation-context-length' characters at each
+Lines longer than `agent-shell--tool-max-line-length' keep
+`agent-shell--tool-truncation-context-length' characters at each
 end, with an omitted-character count between them.  For example, a
 33000-character line reports that 32600 characters were omitted."
-  (if (<= (length output) agent-shell--tool-output-max-line-length)
-      output
+  (if (<= (length text) agent-shell--tool-max-line-length)
+      text
     (mapconcat (lambda (line)
-                 (if (<= (length line) agent-shell--tool-output-max-line-length)
+                 (if (<= (length line) agent-shell--tool-max-line-length)
                      line
                    (format "%s ... [%d characters omitted] ... %s"
-                           (substring line 0 agent-shell--tool-output-truncation-context-length)
-                           (- (length line) (* 2 agent-shell--tool-output-truncation-context-length))
-                           (substring line (- agent-shell--tool-output-truncation-context-length)))))
-               (split-string output "\n")
+                           (substring line 0 agent-shell--tool-truncation-context-length)
+                           (- (length line) (* 2 agent-shell--tool-truncation-context-length))
+                           (substring line (- agent-shell--tool-truncation-context-length)))))
+               (split-string text "\n")
                "\n")))
 
 (defun agent-shell--tool-call-update-output-markdown (acp-update)
@@ -12376,17 +12379,19 @@ Includes STATUS, TITLE, KIND, DESCRIPTION, COMMAND, PARAMETERS, and OUTPUT."
   (let* ((trimmed (string-trim output))
          (fence (make-string (max 3 (1+ (agent-shell--longest-backtick-run trimmed))) ?`)))
     (concat
-     (format "\n\n### Tool Call [%s]: %s\n"
-             (or status "no status") (or title ""))
-     (when kind
-       (format "\n**Tool:** %s" kind))
-     (format "\n**Timestamp:** %s" (format-time-string "%F %T"))
-     (when description
-       (format "\n**Description:** %s" description))
-     (when command
-       (format "\n**Command:** %s" command))
-     (when parameters
-       (format "\n**Parameters:**\n%s" parameters))
+     (agent-shell--truncate-tool-lines
+      (concat
+       (format "\n\n### Tool Call [%s]: %s\n"
+               (or status "no status") (or title ""))
+       (when kind
+         (format "\n**Tool:** %s" kind))
+       (format "\n**Timestamp:** %s" (format-time-string "%F %T"))
+       (when description
+         (format "\n**Description:** %s" description))
+       (when command
+         (format "\n**Command:** %s" command))
+       (when parameters
+         (format "\n**Parameters:**\n%s" parameters))))
      "\n\n"
      fence
      "\n"

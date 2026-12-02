@@ -634,27 +634,27 @@ image-rendering path as `![alt](uri)'."
            "first\n\nsecond"))
   (should (equal (agent-shell--tool-call-update-output-markdown nil) "")))
 
-(ert-deftest agent-shell--truncate-tool-output-lines-test ()
-  "Keep short lines intact and shorten only long tool output lines."
-  (let* ((long-line (concat (make-string agent-shell--tool-output-max-line-length ?a)
-                            (make-string agent-shell--tool-output-max-line-length ?z)))
-         (omitted (- (length long-line) (* 2 agent-shell--tool-output-truncation-context-length)))
+(ert-deftest agent-shell--truncate-tool-lines-test ()
+  "Keep short lines intact and shorten only long tool call lines."
+  (let* ((long-line (concat (make-string agent-shell--tool-max-line-length ?a)
+                            (make-string agent-shell--tool-max-line-length ?z)))
+         (omitted (- (length long-line) (* 2 agent-shell--tool-truncation-context-length)))
          (output (concat "short\n" long-line "\nlast")))
-    (should (equal (agent-shell--truncate-tool-output-lines output)
+    (should (equal (agent-shell--truncate-tool-lines output)
                    (concat "short\n"
-                           (make-string agent-shell--tool-output-truncation-context-length ?a)
+                           (make-string agent-shell--tool-truncation-context-length ?a)
                            (format " ... [%d characters omitted] ... " omitted)
-                           (make-string agent-shell--tool-output-truncation-context-length ?z)
+                           (make-string agent-shell--tool-truncation-context-length ?z)
                            "\nlast")))
-    (should (equal (agent-shell--truncate-tool-output-lines
-                    (make-string agent-shell--tool-output-max-line-length ?x))
-                   (make-string agent-shell--tool-output-max-line-length ?x)))))
+    (should (equal (agent-shell--truncate-tool-lines
+                    (make-string agent-shell--tool-max-line-length ?x))
+                   (make-string agent-shell--tool-max-line-length ?x)))))
 
-(ert-deftest agent-shell-tool-output-limit-applies-to-chat-and-transcript-test ()
-  "Use the same shortened tool output in the chat and transcript."
-  (let* ((raw (make-string (* 2 agent-shell--tool-output-max-line-length) ?x))
-         (omitted (- (length raw) (* 2 agent-shell--tool-output-truncation-context-length)))
-         (state (agent-shell--make-state))
+(ert-deftest agent-shell-tool-line-limit-applies-to-chat-and-transcript-test ()
+  "Shorten tool inputs and output in both the chat and transcript."
+  (let* ((raw (make-string (* 2 agent-shell--tool-max-line-length) ?x))
+         (omitted (- (length raw) (* 2 agent-shell--tool-truncation-context-length)))
+         (input (concat "input-" raw))
          chat transcript)
     (cl-letf (((symbol-function 'agent-shell--update-fragment)
                (lambda (&rest args) (setq chat (plist-get args :body))))
@@ -667,18 +667,25 @@ image-rendering path as `![alt](uri)'."
               ((symbol-function 'agent-shell--emit-event) #'ignore)
               ((symbol-function 'agent-shell-make-tool-call-label)
                (lambda (&rest _) '((:status . "done") (:title . "tool")))))
-      (agent-shell--on-notification
-       :state state
-       :acp-notification
-       `((method . "session/update")
-         (params (update (sessionUpdate . "tool_call_update")
-                         (toolCallId . "tool-1")
-                         (status . "completed")
-                         (rawOutput (formatted_output . ,raw)))))))
-    (should (string-search (format "[%d characters omitted]" omitted) chat))
-    (should (string-search (format "[%d characters omitted]" omitted) transcript))
-    (should-not (string-search raw chat))
-    (should-not (string-search raw transcript))))
+      (dolist (raw-input (list (list (cons 'command input))
+                              (list (cons 'payload input))))
+        (let ((state (agent-shell--make-state)))
+          (agent-shell--on-notification
+           :state state
+           :acp-notification
+           `((method . "session/update")
+             (params (update (sessionUpdate . "tool_call_update")
+                             (toolCallId . "tool-1")
+                             (title . ,input)
+                             (status . "completed")
+                             (rawInput . ,raw-input)
+                             (rawOutput (formatted_output . ,raw))))))
+          (should (equal (map-nested-elt state '(:tool-calls "tool-1" :raw-input))
+                         raw-input))
+          (dolist (rendered (list chat transcript))
+            (should (string-search (format "[%d characters omitted]" omitted) rendered))
+            (should (string-match-p "input-x+ \\.\\.\\. \\[[0-9]+ characters omitted\\]" rendered))
+            (should-not (string-search raw rendered))))))))
 
 (ert-deftest agent-shell--image-data-to-file-test ()
   "Test `agent-shell--image-data-to-file'.
