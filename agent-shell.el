@@ -517,7 +517,8 @@ When `agent-shell-confirm-interrupt' is nil, skip the prompt and return t."
 
 Each element can be:
 - A symbol: `files', `region', `error', or `line'
-- A function: Called with no arguments, should return context or nil
+- A function: Called with no arguments, should return context or nil.
+  `agent-shell-context-shell-buffer' is the shell the context is for.
 
 Sources are checked in order until one returns non-nil."
   :type '(repeat (choice (const :tag "Buffer files" files)
@@ -526,6 +527,11 @@ Sources are checked in order until one returns non-nil."
                          (const :tag "Current line" line)
                          (function :tag "Custom function")))
   :group 'agent-shell)
+
+(defvar agent-shell-context-shell-buffer nil
+  "The shell buffer that context is being determined for, or nil.
+Bound while the functions in `agent-shell-context-sources' run, so they
+can tailor the context to the shell it will be inserted into.")
 
 (cl-defun agent-shell--make-acp-client (&key command
                                              command-params
@@ -11424,7 +11430,9 @@ The sources checked are controlled by `agent-shell-context-sources'."
            ('error (agent-shell--get-error-context))
            ('line (agent-shell--get-current-line-context
                    :agent-cwd agent-cwd))
-           ((pred functionp) (funcall source))))
+           ((pred functionp)
+            (let ((agent-shell-context-shell-buffer shell-buffer))
+              (funcall source)))))
        agent-shell-context-sources))))
 
 (cl-defun agent-shell--get-region (&key deactivate)
