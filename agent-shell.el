@@ -10330,16 +10330,19 @@ Always prompts for file selection, even if a current file is available."
 (defun agent-shell-send-screenshot (&optional pick-shell)
   "Capture a screenshot and insert it into `agent-shell'.
 
-The screenshot is saved to .agent-shell/screenshots in the project root.
-The captured screenshot file path is then inserted into the shell prompt.
+The screenshot is saved to .agent-shell/screenshots in the shell's
+project root.  The captured screenshot file path is then inserted into
+the shell prompt.
 
 When PICK-SHELL is non-nil, prompt for which shell buffer to use."
   (interactive)
-  (let* ((screenshots-dir (agent-shell--dot-subdir "screenshots"))
-         (screenshot-path (agent-shell--capture-screenshot :destination-dir screenshots-dir))
-         (shell-buffer (when pick-shell
-                         (agent-shell--read-shell-buffer
-                          :prompt "Send screenshot to shell: "))))
+  (let* ((shell-buffer (if pick-shell
+                           (agent-shell--read-shell-buffer
+                            :prompt "Send screenshot to shell: ")
+                         (agent-shell--shell-buffer)))
+         (screenshot-path (agent-shell--capture-screenshot
+                           :destination-dir (with-current-buffer shell-buffer
+                                              (agent-shell--dot-subdir "screenshots")))))
     (agent-shell-insert
      :text (agent-shell--get-files-context :files (list screenshot-path))
      :shell-buffer shell-buffer)))
@@ -10355,18 +10358,20 @@ When PICK-SHELL is non-nil, prompt for which shell buffer to use."
 Needs external utilities.  See `agent-shell-clipboard-image-handlers'
 for details.
 
-The image is saved to .agent-shell/screenshots in the project root.
-The saved image file path is then inserted into the shell prompt.
+The image is saved to .agent-shell/screenshots in the shell's project
+root.  The saved image file path is then inserted into the shell prompt.
 
 When PICK-SHELL is non-nil, prompt for which shell buffer to use."
   (interactive "P")
   (unless (window-system)
     (user-error "Clipboard image requires a window system"))
-  (let* ((screenshots-dir (agent-shell--dot-subdir "screenshots"))
-         (image-path (agent-shell--save-clipboard-image :destination-dir screenshots-dir))
-         (shell-buffer (when pick-shell
-                         (agent-shell--read-shell-buffer
-                          :prompt "Send image to shell: "))))
+  (let* ((shell-buffer (if pick-shell
+                           (agent-shell--read-shell-buffer
+                            :prompt "Send image to shell: ")
+                         (agent-shell--shell-buffer)))
+         (image-path (agent-shell--save-clipboard-image
+                      :destination-dir (with-current-buffer shell-buffer
+                                         (agent-shell--dot-subdir "screenshots")))))
     (agent-shell-insert
      :text (agent-shell--get-files-context :files (list image-path))
      :shell-buffer shell-buffer)))
@@ -10390,12 +10395,14 @@ for details."
   (declare (modes agent-shell-mode))
   (interactive "*P")
   (if-let* (((window-system))
-            (screenshots-dir (agent-shell--dot-subdir "screenshots"))
-            (image-path (agent-shell--save-clipboard-image :destination-dir screenshots-dir
-                                                           :no-error t)))
+            (shell-buffer (agent-shell--shell-buffer))
+            (image-path (agent-shell--save-clipboard-image
+                         :destination-dir (with-current-buffer shell-buffer
+                                            (agent-shell--dot-subdir "screenshots"))
+                         :no-error t)))
       (agent-shell-insert
        :text (agent-shell--get-files-context :files (list image-path))
-       :shell-buffer (agent-shell--shell-buffer))
+       :shell-buffer shell-buffer)
     (yank arg)))
 
 ;;; Permissions

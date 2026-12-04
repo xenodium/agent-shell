@@ -5743,6 +5743,66 @@ instead."
                                         (point-min) (point-max))))))
       (delete-directory temp-dir t))))
 
+;;; Tests for screenshot and clipboard image directories
+
+(defun agent-shell-test--image-command-buffers (command)
+  "Return the buffers COMMAND used, when invoked from a non-shell buffer.
+
+Returns an alist with :dot-subdir, the buffer `agent-shell--dot-subdir'
+ran in, and :inserted, the shell buffer the image was inserted into."
+  (let ((shell-buffer (generate-new-buffer " *agent-shell-test-shell*"))
+        (dot-subdir-buffer nil)
+        (inserted-buffer nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                   (lambda (&rest _) shell-buffer))
+                  ((symbol-function 'agent-shell--read-shell-buffer)
+                   (lambda (&rest _) shell-buffer))
+                  ((symbol-function 'agent-shell--dot-subdir)
+                   (lambda (_subdir)
+                     (setq dot-subdir-buffer (current-buffer))
+                     "/tmp/screenshots"))
+                  ((symbol-function 'agent-shell--capture-screenshot)
+                   (lambda (&rest _) "/tmp/screenshots/shot.png"))
+                  ((symbol-function 'agent-shell--save-clipboard-image)
+                   (lambda (&rest _) "/tmp/screenshots/clip.png"))
+                  ((symbol-function 'agent-shell--get-files-context)
+                   (lambda (&rest _) "context"))
+                  ((symbol-function 'agent-shell-insert)
+                   (lambda (&rest args)
+                     (setq inserted-buffer (plist-get args :shell-buffer))))
+                  ((symbol-function 'window-system)
+                   (lambda (&rest _) t)))
+          (with-temp-buffer
+            (funcall command))
+          (list (cons :shell shell-buffer)
+                (cons :dot-subdir dot-subdir-buffer)
+                (cons :inserted inserted-buffer)))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell-send-screenshot-resolves-directory-in-shell-test ()
+  "The screenshot directory comes from the target shell, not the invoking buffer."
+  (dolist (pick-shell '(nil t))
+    (let ((buffers (agent-shell-test--image-command-buffers
+                    (lambda () (agent-shell-send-screenshot pick-shell)))))
+      (should (eq (map-elt buffers :dot-subdir) (map-elt buffers :shell)))
+      (should (eq (map-elt buffers :inserted) (map-elt buffers :shell))))))
+
+(ert-deftest agent-shell-send-clipboard-image-resolves-directory-in-shell-test ()
+  "The clipboard image directory comes from the target shell, not the invoking buffer."
+  (dolist (pick-shell '(nil t))
+    (let ((buffers (agent-shell-test--image-command-buffers
+                    (lambda () (agent-shell-send-clipboard-image pick-shell)))))
+      (should (eq (map-elt buffers :dot-subdir) (map-elt buffers :shell)))
+      (should (eq (map-elt buffers :inserted) (map-elt buffers :shell))))))
+
+(ert-deftest agent-shell-yank-dwim-resolves-directory-in-shell-test ()
+  "Yanking an image from a viewport uses its shell's image directory."
+  (let ((buffers (agent-shell-test--image-command-buffers
+                  #'agent-shell-yank-dwim)))
+    (should (eq (map-elt buffers :dot-subdir) (map-elt buffers :shell)))
+    (should (eq (map-elt buffers :inserted) (map-elt buffers :shell)))))
+
 (ert-deftest agent-shell--on-request-calls-permission-request-handler-test ()
   "Test `agent-shell--on-request' calls handler and :respond auto-approves."
   (with-temp-buffer
