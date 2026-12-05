@@ -10983,6 +10983,148 @@ Only a shell `agent-shell--start' has finished setting up skips
       (kill-buffer in-project)
       (kill-buffer other-project))))
 
+(defun agent-shell-tests--make-launched-shell (name directory config launch-cookie)
+  "Return a buffer NAME standing in for a shell launched with LAUNCH-COOKIE.
+
+The shell started in DIRECTORY with agent CONFIG."
+  (let ((buffer (agent-shell-tests--make-started-shell name directory)))
+    (with-current-buffer buffer
+      (setq major-mode 'agent-shell-mode)
+      (setq-local agent-shell--state
+                  (agent-shell--make-state :buffer buffer
+                                           :agent-config config
+                                           :launch-cookie launch-cookie)))
+    buffer))
+
+(defvar-local agent-shell-tests--feature nil
+  "Feature a test buffer belongs to, read by test launch-cookie makers.")
+
+(defun agent-shell-tests--feature-launch-cookie ()
+  "Return the current buffer's `agent-shell-tests--feature'."
+  agent-shell-tests--feature)
+
+(ert-deftest agent-shell-project-buffers-matches-launch-cookie-test ()
+  "Shells sharing a directory are told apart by their launch cookie.
+Shells whose config has no launch-cookie maker match on directory alone."
+  (let* ((config (list (cons :launch-cookie-maker
+                             #'agent-shell-tests--feature-launch-cookie)))
+         (feature-x (agent-shell-tests--make-launched-shell "x-shell" "/" config "x"))
+         (feature-y (agent-shell-tests--make-launched-shell "y-shell" "/" config "y"))
+         (plain (agent-shell-tests--make-launched-shell "plain-shell" "/" nil nil)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers)
+                   (lambda () (list feature-x feature-y plain))))
+          (with-temp-buffer
+            (setq agent-shell-tests--feature "x")
+            (should (equal (agent-shell-project-buffers "/")
+                           (list feature-x plain))))
+          (with-temp-buffer
+            (setq agent-shell-tests--feature "z")
+            (should (equal (agent-shell-project-buffers "/")
+                           (list plain)))))
+      (mapc #'kill-buffer (list feature-x feature-y plain)))))
+
+(ert-deftest agent-shell-launch-cookie-test ()
+  "Return a shell's launch cookie, the current shell's by default.
+Outside shells, return nil."
+  (let ((shell (agent-shell-tests--make-launched-shell "x-shell" "/" nil "x")))
+    (unwind-protect
+        (progn
+          (with-temp-buffer
+            (should-not (agent-shell-launch-cookie))
+            (should (equal (agent-shell-launch-cookie shell) "x")))
+          (with-current-buffer shell
+            (should (equal (agent-shell-launch-cookie) "x"))))
+      (kill-buffer shell))))
+
+(ert-deftest agent-shell--start-captures-launch-cookie-test ()
+  "The launch cookie is captured in the launching buffer.
+The client maker can read it from the shell buffer.  Shells launched
+from a shell of the same agent inherit its launch cookie.  An explicit
+launch cookie, even nil, skips the maker."
+  (let* ((fake-process (start-process "fake-agent" nil "cat"))
+         (client-maker-cookies nil)
+         (config (list (cons :identifier 'test-agent)
+                       (cons :buffer-name "test-agent")
+                       (cons :launch-cookie-maker
+                             #'agent-shell-tests--feature-launch-cookie)
+                       (cons :client-maker
+                             (lambda (buffer)
+                               (push (agent-shell-launch-cookie buffer)
+                                     client-maker-cookies)
+                               (list (cons :command "cat"))))))
+         (other-config (cons (cons :identifier 'other-agent)
+                             (cdr config)))
+         (shell-buffers nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'shell-maker-start-v2)
+                   (lambda (&rest _args)
+                     (let ((buffer (generate-new-buffer "*test-agent-shell*")))
+                       (push buffer shell-buffers)
+                       (with-current-buffer buffer
+                         (setq major-mode 'agent-shell-mode))
+                       buffer)))
+                  ((symbol-function 'shell-maker--process) (lambda () fake-process))
+                  ((symbol-function 'agent-shell--finish-output) #'ignore)
+                  ((symbol-function 'agent-shell--handle) #'ignore)
+                  (agent-shell-file-completion-enabled nil))
+          (with-temp-buffer
+            (setq agent-shell-tests--feature "x")
+            (let ((shell-buffer (agent-shell--start :config config
+                                                    :no-focus t
+                                                    :new-session t)))
+              (should (equal (agent-shell-launch-cookie shell-buffer) "x"))
+              (should client-maker-cookies)
+              (should (seq-every-p (lambda (cookie) (equal cookie "x"))
+                                   client-maker-cookies))
+              (with-current-buffer shell-buffer
+                (should (equal (agent-shell-launch-cookie
+                                (agent-shell--start :config config
+                                                    :no-focus t
+                                                    :new-session t))
+                               "x"))
+                ;; Another agent's maker runs in the shell buffer instead.
+                (should-not (agent-shell-launch-cookie
+                             (agent-shell--start :config other-config
+                                                 :no-focus t
+                                                 :new-session t)))))
+            (should-not (agent-shell-launch-cookie
+                         (agent-shell--start :config config
+                                             :launch-cookie nil
+                                             :no-focus t
+                                             :new-session t)))))
+      (when (process-live-p fake-process)
+        (delete-process fake-process))
+      (mapc #'kill-buffer (seq-filter #'buffer-live-p shell-buffers)))))
+
+(ert-deftest agent-shell-restart-and-fork-keep-launch-cookie-test ()
+  "Restarted and forked shells keep the original shell's launch cookie."
+  (let* ((config (list (cons :launch-cookie-maker
+                             (lambda () (error "Maker should not be called")))))
+         (started-with nil))
+    (cl-letf (((symbol-function 'agent-shell--start)
+               (lambda (&rest args)
+                 (push (plist-get args :launch-cookie) started-with)
+                 (generate-new-buffer " *test-new-shell*")))
+              ((symbol-function 'shell-maker-set-buffer-name) #'ignore)
+              ((symbol-function 'agent-shell--display-buffer) #'ignore)
+              ((symbol-function 'agent-shell-viewport--show-buffer) #'ignore))
+      (let ((shell (agent-shell-tests--make-launched-shell "x-shell" "/" config "x")))
+        (with-current-buffer shell
+          (setq-local agent-shell-session-strategy 'new)
+          (agent-shell-restart)))
+      (let ((shell (agent-shell-tests--make-launched-shell "y-shell" "/" config "y")))
+        (unwind-protect
+            (with-current-buffer shell
+              (map-put! agent-shell--state :supports-session-fork t)
+              (map-put! (map-elt agent-shell--state :session) :id "session")
+              (agent-shell-fork))
+          (kill-buffer shell))))
+    (should (equal started-with '("y" "x")))
+    (dolist (buffer (buffer-list))
+      (when (string-prefix-p " *test-new-shell*" (buffer-name buffer))
+        (kill-buffer buffer)))))
+
 (ert-deftest agent-shell--shell-buffer-returns-project-shell-test ()
   "Test that finding an open project shell resolves the CWD only once.
 
