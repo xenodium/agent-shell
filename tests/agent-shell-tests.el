@@ -11327,6 +11327,32 @@ the shell it was run from."
       (delete-directory shell-dir t)
       (delete-directory project-dir t))))
 
+(ert-deftest agent-shell--context-function-sources-test ()
+  "Test function sources in `agent-shell-context-sources'.
+
+Functions taking no arguments are called without any, and functions
+accepting one receive an alist with the shell buffer."
+  (let ((shell-buffer (get-buffer-create "*agent-shell-context-test-shell*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-cwd)
+                   (lambda () default-directory)))
+          (with-temp-buffer
+            (let ((agent-shell-context-sources
+                   (list (lambda () "no args"))))
+              (should (equal (agent-shell--context :shell-buffer shell-buffer)
+                             "no args")))
+            (let ((agent-shell-context-sources
+                   (list (lambda (data)
+                           (buffer-name (map-elt data :shell-buffer))))))
+              (should (equal (agent-shell--context :shell-buffer shell-buffer)
+                             "*agent-shell-context-test-shell*")))
+            (let ((agent-shell-context-sources
+                   (list (lambda (&optional data)
+                           (list :got data)))))
+              (should (equal (agent-shell--context)
+                             '(:got ((:shell-buffer . nil))))))))
+      (kill-buffer shell-buffer))))
+
 (ert-deftest agent-shell--send-command-renders-deferred-markup-in-viewport-test ()
   "Test the end of a turn renders the viewport's held-back markup too.
 

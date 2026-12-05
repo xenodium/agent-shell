@@ -517,7 +517,16 @@ When `agent-shell-confirm-interrupt' is nil, skip the prompt and return t."
 
 Each element can be:
 - A symbol: `files', `region', `error', or `line'
-- A function: Called with no arguments, should return context or nil
+- A function: Should return context or nil.  Called with no arguments
+  or, if it accepts one, with an alist:
+
+    ((:shell-buffer . SHELL-BUFFER))
+
+  SHELL-BUFFER is the shell the context is for, or nil if unknown.
+  For example:
+
+    (lambda (data)
+      (format \"For %s\" (map-elt data :shell-buffer)))
 
 Sources are checked in order until one returns non-nil."
   :type '(repeat (choice (const :tag "Buffer files" files)
@@ -11501,7 +11510,12 @@ The sources checked are controlled by `agent-shell-context-sources'."
            ('error (agent-shell--get-error-context))
            ('line (agent-shell--get-current-line-context
                    :agent-cwd agent-cwd))
-           ((pred functionp) (funcall source))))
+           ((pred functionp)
+            ;; Sources originally took no arguments.  Keep calling
+            ;; those as before, so existing user functions don't break.
+            (if (equal (cdr (func-arity source)) 0)
+                (funcall source)
+              (funcall source `((:shell-buffer . ,shell-buffer)))))))
        agent-shell-context-sources))))
 
 (cl-defun agent-shell--get-region (&key deactivate)
