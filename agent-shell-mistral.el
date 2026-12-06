@@ -37,16 +37,24 @@
 (autoload 'agent-shell-make-agent-config "agent-shell")
 (declare-function agent-shell--dwim "agent-shell")
 
-(cl-defun agent-shell-mistral-make-authentication (&key api-key)
+(cl-defun agent-shell-mistral-make-authentication (&key api-key none)
   "Create Mistral AI authentication configuration.
 
-API-KEY is the Mistral AI API key string or function that returns it."
-  (unless api-key
-    (error "Must specify :api-key"))
-  `((:api-key . ,api-key)))
+API-KEY is the Mistral AI API key string or function that returns it.
+NONE when non-nil disables API key authentication, letting the Vibe
+CLI use its own credentials (environment, ~/.vibe/.env, OS keyring).
+
+Only one of API-KEY or NONE should be provided, never both."
+  (when (and api-key none)
+    (error "Cannot specify both :api-key and :none - choose one"))
+  (unless (or api-key none)
+    (error "Must specify either :api-key or :none"))
+  (cond
+   (api-key `((:api-key . ,api-key)))
+   (none `((:none . t)))))
 
 (defcustom agent-shell-mistral-authentication
-  nil
+  (agent-shell-mistral-make-authentication :none t)
   "Configuration for Mistral AI authentication.
 For API key (string):
 
@@ -56,7 +64,13 @@ For API key (string):
 For API key (function):
 
   (setq agent-shell-mistral-authentication
-        (agent-shell-mistral-make-authentication :api-key (lambda () ...)))"
+        (agent-shell-mistral-make-authentication :api-key (lambda () ...)))
+
+For no authentication (when letting the Vibe CLI use its own
+credentials, e.g. from `vibe --setup', ~/.vibe/.env or the OS keyring):
+
+  (setq agent-shell-mistral-authentication
+        (agent-shell-mistral-make-authentication :none t))"
   :type 'alist
   :group 'agent-shell)
 
@@ -141,14 +155,15 @@ See `agent-shell-mistral-authentication' for authentication configuration."
     (error "Missing required argument: :buffer"))
   (when (and (boundp 'agent-shell-mistral-command) agent-shell-mistral-command)
     (user-error "Please migrate to use agent-shell-mistral-acp-command and eval (setq agent-shell-mistral-command nil)"))
-  (unless agent-shell-mistral-authentication
-    (user-error "Please set `agent-shell-mistral-authentication' with your API key"))
   (let ((api-key (agent-shell-mistral-key)))
-    (unless api-key
-      (user-error "Please set your `agent-shell-mistral-authentication'"))
     (agent-shell--make-acp-client :command (car agent-shell-mistral-acp-command)
                                   :command-params (cdr agent-shell-mistral-acp-command)
-                                  :environment-variables (append (list (format "MISTRAL_API_KEY=%s" api-key))
+                                  :environment-variables (append (cond ((map-elt agent-shell-mistral-authentication :none)
+                                                                        nil)
+                                                                       (api-key
+                                                                        (list (format "MISTRAL_API_KEY=%s" api-key)))
+                                                                       (t
+                                                                        (user-error "Please set your `agent-shell-mistral-authentication'")))
                                                                  agent-shell-mistral-environment)
                                   :context-buffer buffer)))
 

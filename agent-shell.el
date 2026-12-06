@@ -4,10 +4,10 @@
 
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
-;; Version: 0.99.5
+;; Version: 0.99.8
 ;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.3") (acp "0.20.1"))
 
-(defconst agent-shell--version "0.99.5")
+(defconst agent-shell--version "0.99.8")
 
 ;; Minimum dependency versions, as declared in the `Package-Requires'
 ;; header above.  Package managers that resolve versions enforce the
@@ -517,7 +517,16 @@ When `agent-shell-confirm-interrupt' is nil, skip the prompt and return t."
 
 Each element can be:
 - A symbol: `files', `region', `error', or `line'
-- A function: Called with no arguments, should return context or nil
+- A function: Should return context or nil.  Called with no arguments
+  or, if it accepts one, with an alist:
+
+    ((:shell-buffer . SHELL-BUFFER))
+
+  SHELL-BUFFER is the shell the context is for, or nil if unknown.
+  For example:
+
+    (lambda (data)
+      (format \"For %s\" (map-elt data :shell-buffer)))
 
 Sources are checked in order until one returns non-nil."
   :type '(repeat (choice (const :tag "Buffer files" files)
@@ -788,6 +797,7 @@ Each element can be:
                                               mode-line-name welcome-function
                                               buffer-name shell-prompt shell-prompt-regexp
                                               client-maker
+                                              launch-cookie-maker
                                               needs-authentication
                                               authenticate-request-maker
                                               default-model-id
@@ -810,6 +820,15 @@ Keyword arguments:
 - SHELL-PROMPT: The shell prompt string
 - SHELL-PROMPT-REGEXP: Regexp to match the shell prompt
 - CLIENT-MAKER: Function to create the client
+- LAUNCH-COOKIE-MAKER: Optional function called with no arguments in
+  the buffer a shell is launched from.  It returns the shell's launch
+  cookie: an opaque value that is stored and handed back (see
+  `agent-shell-launch-cookie') but never interpreted.  Not a web cookie:
+  it only reaches the agent if CLIENT-MAKER passes it on, and the shell
+  never saves it.  Restarts and forks carry it over, as do shells launched
+  from a shell of the same IDENTIFIER.  Existing shells are only reused
+  from buffers whose value is `equal' to theirs, so it must be cheap and
+  non-interactive.
 - NEEDS-AUTHENTICATION: Non-nil authentication is required
 - AUTHENTICATE-REQUEST-MAKER: Function to create authentication requests
 - DEFAULT-MODEL-ID: Default model ID (function returning value).
@@ -849,6 +868,7 @@ Returns an alist with all specified values."
     (:shell-prompt . ,shell-prompt)
     (:shell-prompt-regexp . ,shell-prompt-regexp)
     (:client-maker . ,client-maker)                             ;; function
+    (:launch-cookie-maker . ,launch-cookie-maker)             ;; function
     (:needs-authentication . ,needs-authentication)
     (:authenticate-request-maker . ,authenticate-request-maker) ;; function
     (:default-model-id . ,default-model-id)                     ;; function
@@ -1366,16 +1386,18 @@ the session and returns the appropriate endpoint:
   :type '(repeat (choice (alist :key-type symbol :value-type sexp) function))
   :group 'agent-shell)
 
-(cl-defun agent-shell--make-state (&key agent-config buffer client-maker needs-authentication authenticate-request-maker heartbeat outgoing-request-decorator)
+(cl-defun agent-shell--make-state (&key agent-config buffer client-maker launch-cookie needs-authentication authenticate-request-maker heartbeat outgoing-request-decorator)
   "Construct shell agent state with AGENT-CONFIG and BUFFER.
 
 Shell state is provider-dependent and needs CLIENT-MAKER, NEEDS-AUTHENTICATION,
-HEARTBEAT, AUTHENTICATE-REQUEST-MAKER, and optionally
-OUTGOING-REQUEST-DECORATOR (passed through to `acp-make-client')."
+HEARTBEAT, AUTHENTICATE-REQUEST-MAKER, and optionally LAUNCH-COOKIE (see
+`agent-shell-launch-cookie') and OUTGOING-REQUEST-DECORATOR (passed
+through to `acp-make-client')."
   (list (cons :agent-config agent-config)
         (cons :buffer buffer)
         (cons :client nil)
         (cons :client-maker client-maker)
+        (cons :launch-cookie launch-cookie)
         (cons :outgoing-request-decorator outgoing-request-decorator)
         (cons :heartbeat heartbeat)
         (cons :initialized nil)
@@ -1437,6 +1459,27 @@ OUTGOING-REQUEST-DECORATOR (passed through to `acp-make-client')."
 
 (defvar-local agent-shell--state
     (agent-shell--make-state))
+
+(defun agent-shell-launch-cookie (&optional shell-buffer)
+  "Return SHELL-BUFFER's launch cookie, or the current shell's.
+
+The current shell is the current buffer's, also from a viewport.  Return
+nil outside shells.
+
+The launch cookie is the value the agent config's
+`:launch-cookie-maker' returned in the buffer the shell was launched
+from.  It is opaque: it is only stored, handed back and compared with
+`equal' to decide which shells to reuse.  Its shape is up to the agent
+package that made it.
+
+Not a web cookie: it only reaches the agent if a client maker passes
+it on (for example, as command arguments), and the shell never saves
+it.  Client makers receive the shell buffer, so they can read it with:
+
+  (agent-shell-launch-cookie buffer)"
+  (when-let* ((shell-buffer (or shell-buffer (agent-shell--current-shell))))
+    (map-elt (buffer-local-value 'agent-shell--state shell-buffer)
+             :launch-cookie)))
 
 (defvar-local agent-shell--transcript-file nil
   "Path to the shell's transcript file.")
@@ -1754,6 +1797,7 @@ Works from both shell and viewport buffers."
                      'new))
          (config (map-elt (buffer-local-value 'agent-shell--state shell-buffer)
                           :agent-config))
+         (launch-cookie (agent-shell-launch-cookie shell-buffer))
          (shell-dir (buffer-local-value 'default-directory shell-buffer))
          (pending-directory-cleanup
           (buffer-local-value 'agent-shell--pending-directory-cleanup shell-buffer))
@@ -1776,6 +1820,7 @@ Works from both shell and viewport buffers."
     (let* ((default-directory shell-dir)
            (new-shell-buffer (agent-shell--start
                               :config config
+                              :launch-cookie launch-cookie
                               :session-strategy strategy
                               :session-id session-id
                               :new-session t
@@ -1842,6 +1887,7 @@ Works from both shell and viewport buffers."
       (user-error "Agent does not support session forking"))
     (let ((new-shell-buffer (agent-shell--start
                              :config config
+                             :launch-cookie (agent-shell-launch-cookie shell-buffer)
                              :session-strategy 'new
                              :fork-session-id session-id
                              :new-session t
@@ -5354,7 +5400,7 @@ own banner, passing along their shell-maker config."
                                    (message "Thank you!")))
    "✨ (or ask your employer to).\n\n"))
 
-(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd)
+(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd (launch-cookie nil launch-cookie-p))
   "Programmatically start shell with CONFIG.
 
 See `agent-shell-make-agent-config' for config format.
@@ -5369,7 +5415,10 @@ Set NEW-SESSION to start a separate new session.
 SESSION-STRATEGY overrides `agent-shell-session-strategy' buffer-locally.
 SESSION-ID resumes an existing session by its id string.
 FORK-SESSION-ID forks an existing session by its id string.
-OUTGOING-REQUEST-DECORATOR is passed through to `acp-make-client'."
+OUTGOING-REQUEST-DECORATOR is passed through to `acp-make-client'.
+LAUNCH-COOKIE, when given (even nil), is used as the shell's launch
+cookie instead of calling CONFIG's `:launch-cookie-maker', so a
+restarted shell keeps its own."
   (unless (version<= agent-shell--shell-maker-minimum-version shell-maker-version)
     (error "Please update shell-maker to version %s or newer"
            agent-shell--shell-maker-minimum-version))
@@ -5399,6 +5448,25 @@ variable (see makunbound)"))
                               :prompt (map-elt config :shell-prompt)
                               :prompt-regexp (map-elt config :shell-prompt-regexp)))
          (agent-shell--shell-maker-config shell-maker-config)
+         ;; Captured in the launching buffer, before `default-directory'
+         ;; is rebound below and the shell buffer is created.
+         (launch-cookie (cond (launch-cookie-p
+                                launch-cookie)
+                               ((not (map-elt config :launch-cookie-maker))
+                                nil)
+                               ;; Launched from a shell (or its viewport) of
+                               ;; the same agent, whose buffer the maker can't
+                               ;; read its cookie from.  A project chosen with
+                               ;; `project-switch-project' outranks that shell.
+                               ((when-let* (((not project-current-directory-override))
+                                            (identifier (map-elt config :identifier))
+                                            (shell-buffer (agent-shell--current-shell)))
+                                  (eq identifier
+                                      (map-elt (agent-shell-get-config shell-buffer)
+                                               :identifier)))
+                                (agent-shell-launch-cookie))
+                               (t
+                                (funcall (map-elt config :launch-cookie-maker)))))
          (default-directory (let ((cwd (or cwd
                                           ;; A project chosen with
                                           ;; `project-switch-project' outranks
@@ -5438,7 +5506,8 @@ variable (see makunbound)"))
       ;; Apply dir-local variables in agent-shell buffer
       (hack-dir-local-variables-non-file-buffer)
       ;; Set minimal buffer-local state initialization so `agent-shell-get-config' is available.
-      (setq-local agent-shell--state (agent-shell--make-state :agent-config config))
+      (setq-local agent-shell--state (agent-shell--make-state :agent-config config
+                                                              :launch-cookie launch-cookie))
       (unless (and (map-elt config :client-maker)
                    (funcall (map-elt config :client-maker) (current-buffer)))
         (kill-buffer shell-buffer)
@@ -5460,6 +5529,7 @@ variable (see makunbound)"))
                                       :authenticate-request-maker (map-elt config :authenticate-request-maker)
                                       :outgoing-request-decorator (or outgoing-request-decorator
                                                                       agent-shell-outgoing-request-decorator)
+                                      :launch-cookie launch-cookie
                                       :agent-config config))
       ;; Initialize buffer-local shell-maker-config
       (setq-local agent-shell--shell-maker-config shell-maker-config)
@@ -9933,12 +10003,21 @@ Continue?" (agent-shell--prompt-queue-summary)))
 (defun agent-shell-project-buffers (&optional cwd)
   "Return all shell buffers in the same project as current buffer.
 
-CWD is the current buffer's `agent-shell-cwd', which is computed if nil."
+CWD is the current buffer's `agent-shell-cwd', which is computed if nil.
+
+A shell whose agent config has a `:launch-cookie-maker' must also have
+the launch cookie that maker yields for the current buffer, so shells
+sharing a directory but launched with different cookies stay apart."
   (let ((project-root (or cwd (agent-shell-cwd))))
     (seq-filter (lambda (buffer)
-                  (equal project-root
-                         (with-current-buffer buffer
-                           (agent-shell-cwd))))
+                  (and (equal project-root
+                              (with-current-buffer buffer
+                                (agent-shell-cwd)))
+                       (if-let* ((maker (map-nested-elt (buffer-local-value 'agent-shell--state buffer)
+                                                        '(:agent-config :launch-cookie-maker))))
+                           (equal (agent-shell-launch-cookie buffer)
+                                  (funcall maker))
+                         t)))
                 (agent-shell-buffers))))
 
 (cl-defun agent-shell--shell-buffer (&key viewport-buffer no-error no-create)
@@ -10346,16 +10425,19 @@ Always prompts for file selection, even if a current file is available."
 (defun agent-shell-send-screenshot (&optional pick-shell)
   "Capture a screenshot and insert it into `agent-shell'.
 
-The screenshot is saved to .agent-shell/screenshots in the project root.
-The captured screenshot file path is then inserted into the shell prompt.
+The screenshot is saved to .agent-shell/screenshots in the shell's
+project root.  The captured screenshot file path is then inserted into
+the shell prompt.
 
 When PICK-SHELL is non-nil, prompt for which shell buffer to use."
   (interactive)
-  (let* ((screenshots-dir (agent-shell--dot-subdir "screenshots"))
-         (screenshot-path (agent-shell--capture-screenshot :destination-dir screenshots-dir))
-         (shell-buffer (when pick-shell
-                         (agent-shell--read-shell-buffer
-                          :prompt "Send screenshot to shell: "))))
+  (let* ((shell-buffer (if pick-shell
+                           (agent-shell--read-shell-buffer
+                            :prompt "Send screenshot to shell: ")
+                         (agent-shell--shell-buffer)))
+         (screenshot-path (agent-shell--capture-screenshot
+                           :destination-dir (with-current-buffer shell-buffer
+                                              (agent-shell--dot-subdir "screenshots")))))
     (agent-shell-insert
      :text (agent-shell--get-files-context :files (list screenshot-path))
      :shell-buffer shell-buffer)))
@@ -10371,18 +10453,20 @@ When PICK-SHELL is non-nil, prompt for which shell buffer to use."
 Needs external utilities.  See `agent-shell-clipboard-image-handlers'
 for details.
 
-The image is saved to .agent-shell/screenshots in the project root.
-The saved image file path is then inserted into the shell prompt.
+The image is saved to .agent-shell/screenshots in the shell's project
+root.  The saved image file path is then inserted into the shell prompt.
 
 When PICK-SHELL is non-nil, prompt for which shell buffer to use."
   (interactive "P")
   (unless (window-system)
     (user-error "Clipboard image requires a window system"))
-  (let* ((screenshots-dir (agent-shell--dot-subdir "screenshots"))
-         (image-path (agent-shell--save-clipboard-image :destination-dir screenshots-dir))
-         (shell-buffer (when pick-shell
-                         (agent-shell--read-shell-buffer
-                          :prompt "Send image to shell: "))))
+  (let* ((shell-buffer (if pick-shell
+                           (agent-shell--read-shell-buffer
+                            :prompt "Send image to shell: ")
+                         (agent-shell--shell-buffer)))
+         (image-path (agent-shell--save-clipboard-image
+                      :destination-dir (with-current-buffer shell-buffer
+                                         (agent-shell--dot-subdir "screenshots")))))
     (agent-shell-insert
      :text (agent-shell--get-files-context :files (list image-path))
      :shell-buffer shell-buffer)))
@@ -10406,12 +10490,14 @@ for details."
   (declare (modes agent-shell-mode))
   (interactive "*P")
   (if-let* (((window-system))
-            (screenshots-dir (agent-shell--dot-subdir "screenshots"))
-            (image-path (agent-shell--save-clipboard-image :destination-dir screenshots-dir
-                                                           :no-error t)))
+            (shell-buffer (agent-shell--shell-buffer))
+            (image-path (agent-shell--save-clipboard-image
+                         :destination-dir (with-current-buffer shell-buffer
+                                            (agent-shell--dot-subdir "screenshots"))
+                         :no-error t)))
       (agent-shell-insert
        :text (agent-shell--get-files-context :files (list image-path))
-       :shell-buffer (agent-shell--shell-buffer))
+       :shell-buffer shell-buffer)
     (yank arg)))
 
 ;;; Permissions
@@ -11440,7 +11526,12 @@ The sources checked are controlled by `agent-shell-context-sources'."
            ('error (agent-shell--get-error-context))
            ('line (agent-shell--get-current-line-context
                    :agent-cwd agent-cwd))
-           ((pred functionp) (funcall source))))
+           ((pred functionp)
+            ;; Sources originally took no arguments.  Keep calling
+            ;; those as before, so existing user functions don't break.
+            (if (equal (cdr (func-arity source)) 0)
+                (funcall source)
+              (funcall source `((:shell-buffer . ,shell-buffer)))))))
        agent-shell-context-sources))))
 
 (cl-defun agent-shell--get-region (&key deactivate)

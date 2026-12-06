@@ -88,6 +88,7 @@ We now have a handful of additional packages to extend the =agent-shell= experie
 
 - [[https://github.com/xenodium/emacs-skills][emacs-skills]]: Claude Agent skills for Emacs.
 - [[https://github.com/ElleNajt/agent-shell-to-go][agent-shell-to-go]]: Interact with =agent-shell= sessions from your mobile or any other device via Slack.
+- [[https://github.com/guibor/agent-shell-dot][agent-shell-dot]]: Talk to a paired ChatGPT Dot from =agent-shell= through a self-hosted bridge.
 - [[https://github.com/Embedded-Focus/agent-circus][agent-circus]]: Run AI coding agents in sandboxed Docker containers.
 - [[https://github.com/cmacrae/agent-shell-sidebar][agent-shell-sidebar]]: A sidebar add-on for =agent-shell=.
 - [[https://github.com/dcluna/agent-shell-bookmark][agent-shell-bookmark]]: Bookmark support for agent-shell sessions.
@@ -115,6 +116,9 @@ We now have a handful of additional packages to extend the =agent-shell= experie
 - [[https://github.com/tychoish/agent-shell-queue][agent-shell-queue]]: A flexible prompt/shell queue for =agent-shell= sessions.
 - [[https://github.com/mrcnski/agent-shell-queue-transient][agent-shell-queue-transient]]: A Transient interface for the prompt queue in =agent-shell=.
 - [[https://github.com/izeigerman/agent-shell-gc][agent-shell-gc]]: Garbage collection for =agent-shell=.
+- [[https://github.com/smyrgeorge/agent-ui][agent-ui]]: A canvas at the bottom of an =agent-shell= session's pane where agents show their work (progress, plans, tables, charts, diffs, diagrams) and ask you questions, each updated in place.
+- [[https://github.com/smyrgeorge/agent-workflow][agent-workflow]]: GitHub Actions-like workflows (jobs, steps, =needs=) run by Emacs, where a step can be an =agent-shell= agent; each run followed on an [[https://github.com/smyrgeorge/agent-ui][agent-ui]] canvas.
+- [[https://github.com/smyrgeorge/agent-workspace][agent-workspace]]: A crew of =agent-shell= agents working on one project at once, each in its own git worktree, run from one app in Emacs.
 
 * Articles
 - Enzuru: [[https://enzuru.medium.com/emacs-in-fifty-keystrokes-five-years-later-2026-edition-featuring-meow-and-agent-shell-3d656f273989?source=friends_link&sk=4e1a8ba56819a67c1798cc34b40b8a29][Emacs in fifty keystrokes five years later (2026 edition featuring meow and agent-shell)]].
@@ -745,6 +749,14 @@ For API key authentication:
        :api-key (lambda ()
 	          (string-trim
 		   (shell-command-to-string "source ~/.vibe/.env; echo $MISTRAL_API_KEY")))))
+#+end_src
+
+For no authentication (when letting the Vibe CLI use its own credentials,
+e.g. from ~vibe --setup~, ~/.vibe/.env or the OS keyring):
+
+#+begin_src emacs-lisp
+(setq agent-shell-mistral-authentication
+      (agent-shell-mistral-make-authentication :none t))
 #+end_src
 
 *** OpenCode + local ollama Qwen2.5
