@@ -1382,6 +1382,7 @@ OUTGOING-REQUEST-DECORATOR (passed through to `acp-make-client')."
         (cons :needs-authentication needs-authentication)
         (cons :authenticate-request-maker authenticate-request-maker)
         (cons :authenticated nil)
+        (cons :auth-status nil)
         (cons :set-model nil)
         (cons :set-session-mode nil)
         (cons :set-config-options nil)
@@ -3995,6 +3996,18 @@ Clears STATE's `:expanded-activity-group'."
             :append t
             :above-last-prompt (not (shell-maker-busy)))
            (map-put! state :last-entry-type nil))))
+        ((equal (map-elt acp-notification 'method) "auth/status_update")
+         (map-put! state :auth-status
+                   (agent-shell--make-auth-status (map-elt acp-notification 'params)))
+         (agent-shell--update-bootstrapping-fragment
+          :state state
+          :block-id "auth_status_update"
+          :label-left (propertize "Account" 'font-lock-face 'agent-shell-section-heading)
+          :body (agent-shell--format-auth-status (map-elt state :auth-status)))
+         (agent-shell--emit-event
+          :event 'auth-status-update
+          :data (list (cons :auth-status (map-elt state :auth-status))
+                      (cons :meta (map-nested-elt acp-notification '(params _meta))))))
         (acp-logging-enabled
          (agent-shell--update-fragment
           :state state
@@ -7284,6 +7297,9 @@ Session events:
     :data contains :config-options (normalized list) and :meta
   `usage-update'          - Agent reported context window or cost usage
     :data contains :usage and :meta
+  `auth-status-update'    - Agent reported its authentication state
+    :data contains :auth-status (see `agent-shell--make-auth-status')
+    and :meta
   `file-write'            - File written via fs/write_text_file
     :data contains :path, :content and :meta
   `permission-request'    - Permission prompt displayed to user
@@ -12081,6 +12097,79 @@ with ON-SUCCESS function."
                      (message "%s: %s" config-selection value-selection)
                      (when on-success
                        (funcall on-success)))))))
+
+(defun agent-shell--make-auth-status (acp-auth-status)
+  "Return ACP-AUTH-STATUS as an alist of :state and :accounts.
+
+ACP-AUTH-STATUS is the params of an `auth/status_update' notification
+as per the ACP RFD:
+
+  https://agentclientprotocol.com/rfds/get-auth-state
+
+Accounts are for display only, so those without a label are skipped.
+
+For example:
+
+  ((state . \"authenticated\")
+   (accounts . [((label . \"Claude Max\")
+                 (active . t)
+                 (email . \"user@example.com\"))
+                ((active . t))]))
+
+becomes:
+
+  ((:state . \"authenticated\")
+   (:accounts . (((:label . \"Claude Max\")
+                  (:description)
+                  (:active . t)
+                  (:name)
+                  (:email . \"user@example.com\")
+                  (:organization)))))"
+  (list (cons :state (map-elt acp-auth-status 'state))
+        (cons :accounts
+              (seq-keep
+               (lambda (acp-account)
+                 (when (stringp (map-elt acp-account 'label))
+                   (list (cons :label (map-elt acp-account 'label))
+                         (cons :description (map-elt acp-account 'description))
+                         (cons :active (eq (map-elt acp-account 'active) t))
+                         (cons :name (map-elt acp-account 'name))
+                         (cons :email (map-elt acp-account 'email))
+                         (cons :organization (map-elt acp-account 'organization)))))
+               (map-elt acp-auth-status 'accounts)))))
+
+(defun agent-shell--format-auth-status (auth-status)
+  "Format AUTH-STATUS for shell rendering.
+
+AUTH-STATUS is as returned by `agent-shell--make-auth-status'.  Lists
+each account's label, description and organization, leaving out the
+user's name and email.  Without accounts, shows the state instead.
+
+Example output:
+
+  Claude Max (active)
+  Example Inc.
+
+  Vertex AI"
+  (if-let* ((accounts (map-elt auth-status :accounts)))
+      (string-join
+       (seq-map
+        (lambda (account)
+          (let ((details (string-join
+                          (seq-filter #'stringp
+                                      (list (map-elt account :description)
+                                            (map-elt account :organization)))
+                          ", ")))
+            (concat (propertize (map-elt account :label)
+                                'font-lock-face 'agent-shell-list-name)
+                    (when (map-elt account :active)
+                      (propertize " (active)" 'font-lock-face 'agent-shell-secondary))
+                    (unless (string-empty-p details)
+                      (concat "\n" (propertize details 'font-lock-face 'agent-shell-secondary))))))
+        accounts)
+       "\n\n")
+    (propertize (format "%s" (or (map-elt auth-status :state) "unknown"))
+                'font-lock-face 'agent-shell-secondary)))
 
 (defun agent-shell--format-available-modes (modes)
   "Format MODES for shell rendering."

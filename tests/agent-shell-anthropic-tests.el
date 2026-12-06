@@ -105,6 +105,17 @@
         (when (buffer-live-p test-buffer)
           (kill-buffer test-buffer))))))
 
+(ert-deftest agent-shell-anthropic-notification-handler-test ()
+  "Test Claude's config handles `_auth/status_update' only."
+  (let ((handler (map-elt (agent-shell-anthropic-make-claude-code-config)
+                          :notification-handler)))
+    (should (funcall handler '((:acp-notification
+                                . ((method . "_auth/status_update"))))))
+    (should-not (funcall handler '((:acp-notification
+                                    . ((method . "auth/status_update"))))))
+    (should-not (funcall handler '((:acp-notification
+                                    . ((method . "session/update"))))))))
+
 (ert-deftest agent-shell-anthropic-default-model-id-function-test ()
   "Test that `agent-shell-anthropic-default-model-id' accepts a function."
   (let* ((config (agent-shell-anthropic-make-claude-code-config))

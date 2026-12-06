@@ -2739,6 +2739,95 @@ fast: requesting on... done"))
     (should (equal (map-elt (plist-get (car emitted) :data) :meta)
                    '((_claude/rateLimit (status . "allowed")))))))
 
+(ert-deftest agent-shell--make-auth-status-test ()
+  "Test `agent-shell--make-auth-status' skips accounts without a label."
+  (should (equal (agent-shell--make-auth-status
+                  '((state . "authenticated")
+                    (accounts . [((label . "Claude Max")
+                                  (active . t)
+                                  (email . "user@example.com"))
+                                 ((active . t))
+                                 ((label . "Vertex AI"))])))
+                 '((:state . "authenticated")
+                   (:accounts . (((:label . "Claude Max")
+                                  (:description)
+                                  (:active . t)
+                                  (:name)
+                                  (:email . "user@example.com")
+                                  (:organization))
+                                 ((:label . "Vertex AI")
+                                  (:description)
+                                  (:active)
+                                  (:name)
+                                  (:email)
+                                  (:organization)))))))
+  (should (equal (agent-shell--make-auth-status '((state . "unauthenticated")))
+                 '((:state . "unauthenticated")
+                   (:accounts)))))
+
+(ert-deftest agent-shell--format-auth-status-test ()
+  "Test `agent-shell--format-auth-status' leaves out name and email."
+  (should (equal (substring-no-properties
+                  (agent-shell--format-auth-status
+                   (agent-shell--make-auth-status
+                    '((state . "authenticated")
+                      (accounts . [((label . "Claude Max")
+                                    (active . t)
+                                    (name . "Jo")
+                                    (email . "user@example.com")
+                                    (organization . "Example Inc."))
+                                   ((label . "Anthropic API key")
+                                    (description . "API key helper"))
+                                   ((label . "Vertex AI"))])))))
+                 "Claude Max (active)
+Example Inc.
+
+Anthropic API key
+API key helper
+
+Vertex AI"))
+  (should (equal (substring-no-properties
+                  (agent-shell--format-auth-status
+                   (agent-shell--make-auth-status '((state . "unauthenticated")))))
+                 "unauthenticated"))
+  (should (equal (substring-no-properties
+                  (agent-shell--format-auth-status
+                   (agent-shell--make-auth-status nil)))
+                 "unknown")))
+
+(ert-deftest agent-shell--auth-status-update-test ()
+  "Test auth/status_update is stored, rendered and emitted."
+  (let ((state (agent-shell--make-state))
+        (fragments nil)
+        (emitted nil)
+        (acp-logging-enabled t))
+    (cl-letf (((symbol-function 'agent-shell--update-fragment)
+               (lambda (&rest args)
+                 (push args fragments)))
+              ((symbol-function 'agent-shell--emit-event)
+               (lambda (&rest args)
+                 (push args emitted))))
+      (agent-shell--on-notification
+       :state state
+       :acp-notification '((jsonrpc . "2.0")
+                           (method . "auth/status_update")
+                           (params
+                            (state . "authenticated")
+                            (accounts . [((label . "Azure AI Foundry")
+                                          (active . t)
+                                          (_meta (claudeCode (kind . "external"))))])))))
+    (should (equal (map-nested-elt state '(:auth-status :state)) "authenticated"))
+    (should (equal (map-elt (car (map-nested-elt state '(:auth-status :accounts))) :label)
+                   "Azure AI Foundry"))
+    (should (equal (length fragments) 1))
+    (should (equal (plist-get (car fragments) :namespace-id) "bootstrapping"))
+    (should (equal (plist-get (car fragments) :block-id) "auth_status_update"))
+    (should (equal (substring-no-properties (plist-get (car fragments) :body))
+                   "Azure AI Foundry (active)"))
+    (should (equal (plist-get (car emitted) :event) 'auth-status-update))
+    (should (equal (map-elt (plist-get (car emitted) :data) :auth-status)
+                   (map-elt state :auth-status)))))
+
 (ert-deftest agent-shell--config-option-update-emits-meta-test ()
   "Test config_option_update passes the notification's `_meta' as :meta."
   (let ((state (list (cons :session (list (cons :id "session-1")
