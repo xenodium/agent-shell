@@ -95,6 +95,18 @@ The first element is the command name, and the rest are command parameters."
   :type '(repeat string)
   :group 'agent-shell)
 
+(defcustom agent-shell-openai-codex-acp-update-command
+  '("npm" "install" "-g" "@agentclientprotocol/codex-acp@latest")
+  "Command and parameters to update the OpenAI Codex client.
+
+Run by `agent-shell-update-agent'.  The first element is the command
+name, and the rest are command parameters.  To run a script instead,
+use a shell, for example:
+
+  (\"zsh\" \"-c\" \"~/bin/update-codex\")"
+  :type '(repeat string)
+  :group 'agent-shell)
+
 (defcustom agent-shell-openai-codex-environment
   nil
   "Environment variables for the OpenAI Codex client.
@@ -261,7 +273,10 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
    :client-maker (lambda (buffer)
                    (agent-shell-openai-make-codex-client :buffer buffer))
    :notification-adapter #'agent-shell-openai--notification-adapter
-   :install-instructions "See https://github.com/agentclientprotocol/codex-acp for installation."))
+   :install-instructions "See https://github.com/agentclientprotocol/codex-acp for installation."
+   :update-command (lambda ()
+                     (or agent-shell-openai-codex-acp-update-command
+                         (user-error "Set `agent-shell-openai-codex-acp-update-command' to update Codex")))))
 
 (defun agent-shell-openai-start-codex ()
   "Start an interactive Codex agent shell."

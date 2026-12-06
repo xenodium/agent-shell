@@ -105,6 +105,17 @@
         (when (buffer-live-p test-buffer)
           (kill-buffer test-buffer))))))
 
+(ert-deftest agent-shell-anthropic-update-command-test ()
+  "Test Claude's update command reads its variable, naming it when unset."
+  (let ((update-command (map-elt (agent-shell-anthropic-make-claude-code-config)
+                                 :update-command))
+        (text-quoting-style 'grave))
+    (let ((agent-shell-anthropic-claude-acp-update-command '("bun" "add" "-g" "pkg")))
+      (should (equal (funcall update-command) '("bun" "add" "-g" "pkg"))))
+    (let ((agent-shell-anthropic-claude-acp-update-command nil))
+      (should (equal (cadr (should-error (funcall update-command) :type 'user-error))
+                     "Set `agent-shell-anthropic-claude-acp-update-command' to update Claude")))))
+
 (ert-deftest agent-shell-anthropic-notification-handler-test ()
   "Test Claude's config handles `_auth/status_update' only."
   (let ((handler (map-elt (agent-shell-anthropic-make-claude-code-config)

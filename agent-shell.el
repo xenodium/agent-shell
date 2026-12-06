@@ -101,6 +101,7 @@
 (require 'agent-shell-qoder)
 (require 'agent-shell-qwen)
 (require 'agent-shell-styles)
+(require 'agent-shell-update)
 (require 'agent-shell-usage)
 (require 'agent-shell-worktree)
 (require 'agent-shell-ui)
@@ -809,7 +810,8 @@ Each element can be:
                                               notification-adapter
                                               notification-handler
                                               icon-name
-                                              install-instructions)
+                                              install-instructions
+                                              update-command)
   "Create an agent configuration alist.
 
 Keyword arguments:
@@ -859,6 +861,10 @@ Keyword arguments:
   skipping core handling, or nil to let core handle it.
 - ICON-NAME: Name of the icon to use
 - INSTALL-INSTRUCTIONS: Instructions to show when executable is not found
+- UPDATE-COMMAND: Optional function returning the command (a list of
+  program and arguments) that `agent-shell-update-agent' runs, for
+  example (\"npm\" \"install\" \"-g\" \"some-acp-package@latest\").
+  Signals a `user-error' when there is none to run.
 
 Returns an alist with all specified values."
   `((:identifier . ,identifier)
@@ -880,7 +886,8 @@ Returns an alist with all specified values."
     (:notification-adapter . ,notification-adapter)            ;; function
     (:notification-handler . ,notification-handler)            ;; function
     (:icon-name . ,icon-name)
-    (:install-instructions . ,install-instructions)))
+    (:install-instructions . ,install-instructions)
+    (:update-command . ,update-command)))                       ;; function
 
 (defun agent-shell-default-agent-config-makers ()
   "Return the list of default agent config maker functions.

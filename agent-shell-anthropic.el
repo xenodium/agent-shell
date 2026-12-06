@@ -116,6 +116,28 @@ The first element is the command name, and the rest are command parameters."
   :type '(repeat string)
   :group 'agent-shell)
 
+(defcustom agent-shell-anthropic-claude-acp-update-command
+  '("sh" "-c" "set -e
+echo \"claude-agent-acp version: $(claude-agent-acp --version)\"
+npm install -g @agentclientprotocol/claude-agent-acp@latest
+echo \"claude-agent-acp version: $(claude-agent-acp --version)\"
+if command -v claude >/dev/null; then
+  echo \"claude version: $(claude --version)\"
+  claude update
+  echo \"claude version: $(claude --version)\"
+fi")
+  "Command and parameters to update the Anthropic Claude client.
+
+Run by `agent-shell-update-agent'.  The first element is the command
+name, and the rest are command parameters.
+
+The default script updates the client, then the standalone Claude Code
+CLI when installed, printing their versions around each update.  The client
+runs the CLI it bundles (unless CLAUDE_CODE_EXECUTABLE points it at
+another), but the standalone one is commonly used to sign in."
+  :type '(repeat string)
+  :group 'agent-shell)
+
 (defcustom agent-shell-anthropic-claude-environment
   nil
   "Environment variables for the Anthropic Claude client.
@@ -175,7 +197,10 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
                             . ((type . "adaptive")
                                (display . "summarized"))))))))
    :notification-handler #'agent-shell-anthropic--notification-handler
-   :install-instructions "See https://github.com/agentclientprotocol/claude-agent-acp for installation."))
+   :install-instructions "See https://github.com/agentclientprotocol/claude-agent-acp for installation."
+   :update-command (lambda ()
+                     (or agent-shell-anthropic-claude-acp-update-command
+                         (user-error "Set `agent-shell-anthropic-claude-acp-update-command' to update Claude")))))
 
 (defun agent-shell-anthropic-start-claude-code ()
   "Start an interactive Claude Agent shell."
