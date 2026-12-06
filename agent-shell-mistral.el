@@ -54,7 +54,7 @@ Only one of API-KEY or NONE should be provided, never both."
    (none `((:none . t)))))
 
 (defcustom agent-shell-mistral-authentication
-  nil
+  (agent-shell-mistral-make-authentication :none t)
   "Configuration for Mistral AI authentication.
 For API key (string):
 
@@ -155,22 +155,16 @@ See `agent-shell-mistral-authentication' for authentication configuration."
     (error "Missing required argument: :buffer"))
   (when (and (boundp 'agent-shell-mistral-command) agent-shell-mistral-command)
     (user-error "Please migrate to use agent-shell-mistral-acp-command and eval (setq agent-shell-mistral-command nil)"))
-  (unless agent-shell-mistral-authentication
-    (user-error "Please set your `agent-shell-mistral-authentication'"))
-  (let ((environment-variables
-         (cond ((map-elt agent-shell-mistral-authentication :none)
-                agent-shell-mistral-environment)
-               ((map-elt agent-shell-mistral-authentication :api-key)
-                (let ((api-key (agent-shell-mistral-key)))
-                  (unless api-key
-                    (user-error "Invalid `agent-shell-mistral-authentication' (expected :api-key or :none)"))
-                  (append (list (format "MISTRAL_API_KEY=%s" api-key))
-                          agent-shell-mistral-environment)))
-               (t
-                (user-error "Invalid `agent-shell-mistral-authentication' (expected :api-key or :none)")))))
+  (let ((api-key (agent-shell-mistral-key)))
     (agent-shell--make-acp-client :command (car agent-shell-mistral-acp-command)
                                   :command-params (cdr agent-shell-mistral-acp-command)
-                                  :environment-variables environment-variables
+                                  :environment-variables (append (cond ((map-elt agent-shell-mistral-authentication :none)
+                                                                        nil)
+                                                                       (api-key
+                                                                        (list (format "MISTRAL_API_KEY=%s" api-key)))
+                                                                       (t
+                                                                        (user-error "Please set your `agent-shell-mistral-authentication'")))
+                                                                 agent-shell-mistral-environment)
                                   :context-buffer buffer)))
 
 (defun agent-shell-mistral-key ()
