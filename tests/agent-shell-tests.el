@@ -3626,6 +3626,50 @@ driven by a single helper on both paths."
                        size-before))))
       (delete-file file))))
 
+(ert-deftest agent-shell--find-session-transcript-test ()
+  "Test finding a session's newest transcript by its frontmatter."
+  (let ((dir (make-temp-file "transcripts" t)))
+    (unwind-protect
+        (cl-flet ((write (name session-id body mtime)
+                    (let ((file (expand-file-name name dir)))
+                      (with-temp-file file
+                        (insert (agent-shell--make-transcript-frontmatter
+                                 (list (cons "agent" "Claude")
+                                       (cons "session_id" session-id)))
+                                body))
+                      (set-file-times file (seconds-to-time mtime))
+                      file)))
+          (write "older.md" "abc" "# Agent Shell Transcript\n" 100)
+          (let ((newer (write "newer.md" "abc" "# Agent Shell Transcript\n" 200)))
+            (write "other.md" "xyz" "# Agent Shell Transcript\n" 300)
+            ;; Only mentions the id in its body, not its frontmatter.
+            (write "body.md" "xyz" "\nsession_id: \"abc\"\n" 400)
+            (should (equal (agent-shell--find-session-transcript "abc" dir) newer))
+            (should-not (agent-shell--find-session-transcript "missing" dir))
+            (should-not (agent-shell--find-session-transcript
+                         "abc" (expand-file-name "no-such-dir" dir)))))
+      (delete-directory dir t))))
+
+(ert-deftest agent-shell--use-session-transcript-test ()
+  "Test a resumed shell writes to its session's existing transcript."
+  (let ((dir (make-temp-file "transcripts" t)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((existing (expand-file-name "2026-12-07-18-13-02.md" dir))
+                (fresh (expand-file-name "2026-12-07-19-21-45.md" dir)))
+            (with-temp-file existing
+              (insert (agent-shell--make-transcript-frontmatter
+                       (list (cons "session_id" "abc")))))
+            (setq-local agent-shell--transcript-file fresh)
+            (agent-shell--use-session-transcript "missing")
+            (should (equal agent-shell--transcript-file fresh))
+            (agent-shell--use-session-transcript "abc")
+            (should (equal agent-shell--transcript-file existing))
+            (setq-local agent-shell--transcript-file nil)
+            (agent-shell--use-session-transcript "abc")
+            (should-not agent-shell--transcript-file)))
+      (delete-directory dir t))))
+
 (ert-deftest agent-shell--append-transcript-recreates-deleted-dir-test ()
   "Recreate the transcript when its directory is deleted mid-session."
   (let* ((root (make-temp-file "agent-shell-transcript" t))

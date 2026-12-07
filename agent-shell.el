@@ -9055,6 +9055,7 @@ ON-FAILURE (lambda ()), when non-nil, replaces the default,
                    (agent-shell--set-session-from-response
                     :acp-response acp-load-response
                     :acp-session-id session-id)
+                   (agent-shell--use-session-transcript session-id)
                    (agent-shell--update-bootstrapping-fragment
                     :state (agent-shell--state)
                     :block-id "resumed_session"
@@ -9284,6 +9285,7 @@ For example, with a function returning (session-id . \"abc\"):
                                                   (agent-shell--set-session-from-response
                                                    :acp-response acp-load-response
                                                    :acp-session-id acp-session-id)
+                                                  (agent-shell--use-session-transcript acp-session-id)
                                                   (agent-shell--update-bootstrapping-fragment
                                                    :state (agent-shell--state)
                                                    :block-id "resumed_session"
@@ -12498,6 +12500,62 @@ disable the transcript for this shell and return nil."
          (setq-local agent-shell--transcript-file nil)
          (message "Transcript disabled: %s" (error-message-string err)))))
     agent-shell--transcript-file))
+
+(defun agent-shell--find-session-transcript (session-id directory)
+  "Return the newest transcript in DIRECTORY for SESSION-ID, or nil.
+
+Matches the `session_id' in each transcript's frontmatter (see
+`agent-shell--ensure-transcript-file'), reading no more than the first
+kilobyte of each file.  Newest means most recently modified.
+
+For example, with DIRECTORY holding 2026-12-07-18-13-02.md, whose
+frontmatter has
+
+  session_id: \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"
+
+returns that file's path for SESSION-ID
+\"4526d669-3d57-4e2c-a739-9dc0b82f1775\"."
+  (when (file-directory-p directory)
+    (with-temp-buffer
+      (seq-find (lambda (file)
+                  (erase-buffer)
+                  (insert-file-contents file nil 0 1024)
+                  (when-let* (((looking-at "---\n"))
+                              (end (search-forward "\n---\n" nil t)))
+                    (goto-char (point-min))
+                    (search-forward (format "\nsession_id: %s\n"
+                                            (json-encode-string session-id))
+                                    end t)))
+                (mapcar #'car
+                        (sort (directory-files-and-attributes directory t "\\.md\\'" t)
+                              (lambda (a b)
+                                (time-less-p (file-attribute-modification-time (cdr b))
+                                             (file-attribute-modification-time (cdr a))))))))))
+
+(defun agent-shell--use-session-transcript (session-id)
+  "Write the shell's transcript to SESSION-ID's existing one, if any.
+
+Called once a session is resumed or loaded, so its conversation carries
+on in the transcript it started in rather than a new one.  Looks in the
+directory of the shell's own transcript path, so a custom
+`agent-shell-transcript-file-path-function' works too.  Leaves the path
+alone when there's no such transcript, or transcripts are disabled.
+
+For example, resuming session \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"
+in a shell whose transcript would be
+
+  project/.agent-shell/transcripts/2026-12-07-19-21-45.md
+
+switches it to
+
+  project/.agent-shell/transcripts/2026-12-07-18-13-02.md
+
+when that file's frontmatter has the session's id."
+  (when-let* ((agent-shell--transcript-file)
+              (existing (agent-shell--find-session-transcript
+                         session-id
+                         (file-name-directory agent-shell--transcript-file))))
+    (setq-local agent-shell--transcript-file existing)))
 
 (defun agent-shell--indent-markdown-headers (text)
   "Indent markdown headers in TEXT by 2 levels for transcript hierarchy.
