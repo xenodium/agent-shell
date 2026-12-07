@@ -211,6 +211,45 @@ Used means resumed into the shell, or prompted from it."
                          (list first second))))
       (seq-do #'kill-buffer (list first second)))))
 
+(ert-deftest agent-shell-restore-all-sessions-viewport-test ()
+  "Test restoring shows the first restored shell's viewport when preferred."
+  (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (cwd (file-name-as-directory (make-temp-file "cwd" t)))
+         (agent-shell-agent-configs (list (agent-shell-make-agent-config
+                                           :identifier 'test
+                                           :mode-line-name "Test")))
+         (agent-shell-prefer-viewport-interaction t)
+         (started-buffers nil)
+         (viewport-shells nil))
+    (with-temp-file agent-shell--saved-sessions-file
+      (prin1 `(((:identifier . test)
+                (:session-id . "first")
+                (:cwd . ,cwd)
+                (:buffer-name . "First @ proj"))
+               ((:identifier . test)
+                (:session-id . "second")
+                (:cwd . ,cwd)
+                (:buffer-name . "Second @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                  ((symbol-function 'agent-shell-buffers) #'ignore)
+                  ((symbol-function 'agent-shell--start)
+                   (lambda (&rest args)
+                     (car (push (generate-new-buffer (plist-get args :session-id))
+                                started-buffers))))
+                  ((symbol-function 'agent-shell-viewport--show-buffer)
+                   (lambda (&rest args)
+                     (push (plist-get args :shell-buffer) viewport-shells)))
+                  ((symbol-function 'agent-shell--display-buffer)
+                   (lambda (&rest _) (error "Should show the viewport instead"))))
+          (agent-shell-restore-all-sessions)
+          (should (equal viewport-shells (last started-buffers))))
+      (seq-do #'kill-buffer started-buffers)
+      (delete-directory cwd)
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
 (ert-deftest agent-shell-restore-all-sessions-declined-test ()
   "Test declining keeps the saved sessions."
   (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld")))
