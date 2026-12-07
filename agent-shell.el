@@ -100,6 +100,7 @@
 (require 'agent-shell-prompt-queue)
 (require 'agent-shell-qoder)
 (require 'agent-shell-qwen)
+(require 'agent-shell-session-restore)
 (require 'agent-shell-styles)
 (require 'agent-shell-update)
 (require 'agent-shell-usage)
@@ -5407,7 +5408,7 @@ own banner, passing along their shell-maker config."
                                    (message "Thank you!")))
    "✨ (or ask your employer to).\n\n"))
 
-(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd (launch-cookie nil launch-cookie-p))
+(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name (launch-cookie nil launch-cookie-p))
   "Programmatically start shell with CONFIG.
 
 See `agent-shell-make-agent-config' for config format.
@@ -5416,6 +5417,11 @@ CWD is the shell's working directory, defaulting to `agent-shell-cwd'.
 Callers that have already computed it should pass it, since
 `agent-shell-cwd-function' may be expensive or interactive.  Signal an
 error if it is not an existing directory.
+
+BUFFER-NAME names the shell's buffer, defaulting to CONFIG's
+`:buffer-name' and the project's name, for example
+\"Claude Code Agent @ proj\".  If taken, NEW-SESSION makes it unique,
+for example \"Claude Code Agent @ proj<2>\".
 
 Set NO-FOCUS to start in background.
 Set NEW-SESSION to start a separate new session.
@@ -5497,7 +5503,8 @@ variable (see makunbound)"))
              :no-focus t  ;; Always use no-focus, handle display below
              :welcome-function nil ;; Defer showing welcome text
              :new-session new-session
-             :buffer-name (agent-shell--format-buffer-name (map-elt config :buffer-name) (agent-shell--project-name))
+             :buffer-name (or buffer-name
+                              (agent-shell--format-buffer-name (map-elt config :buffer-name) (agent-shell--project-name)))
              :mode-line-name (map-elt config :mode-line-name)
              ;; Skip shell-maker's per-start command aliasing so it does not
              ;; alias `agent-shell-submit' internally.  We alias
@@ -5550,6 +5557,8 @@ variable (see makunbound)"))
                 #'agent-shell--prompt-queue-confirm-kill-buffer nil t)
       (add-hook 'kill-emacs-query-functions
                 #'agent-shell--prompt-queue-confirm-kill-emacs)
+      ;; Run early, before other hooks may kill shell buffers.
+      (add-hook 'kill-emacs-hook #'agent-shell--save-sessions -50)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
       (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
       (agent-shell-ui-mode +1)

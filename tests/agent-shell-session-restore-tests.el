@@ -1,0 +1,235 @@
+;;; agent-shell-session-restore-tests.el --- Tests for agent-shell-session-restore -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'agent-shell)
+(require 'agent-shell-session-restore)
+
+;;; Code:
+
+(cl-defun agent-shell-session-restore-tests--make-shell (&key session-id
+                                                                resume-session-id
+                                                                supports-session-load
+                                                                supports-session-resume)
+  "Return a fake shell buffer with the given session state.
+
+Its state holds SESSION-ID, RESUME-SESSION-ID, SUPPORTS-SESSION-LOAD
+and SUPPORTS-SESSION-RESUME."
+  (let ((buffer (generate-new-buffer "*agent-shell-session-restore-test*")))
+    (with-current-buffer buffer
+      (setq default-directory "/tmp/")
+      (setq-local agent-shell--state
+                  (agent-shell--make-state
+                   :buffer buffer
+                   :agent-config (agent-shell-make-agent-config
+                                  :identifier 'test
+                                  :mode-line-name "Test")))
+      (map-put! agent-shell--state :session (list (cons :id session-id)))
+      (map-put! agent-shell--state :resume-session-id resume-session-id)
+      (map-put! agent-shell--state :supports-session-load supports-session-load)
+      (map-put! agent-shell--state :supports-session-resume supports-session-resume))
+    buffer))
+
+(ert-deftest agent-shell--restorable-session-test ()
+  "Test only shells with a session their agent can restore are restorable."
+  (let ((loadable (agent-shell-session-restore-tests--make-shell
+                   :session-id "loadable" :supports-session-load t))
+        (resumable (agent-shell-session-restore-tests--make-shell
+                    :session-id "resumable" :supports-session-resume t))
+        (unsupported (agent-shell-session-restore-tests--make-shell
+                      :session-id "unsupported"))
+        (no-session (agent-shell-session-restore-tests--make-shell
+                     :supports-session-load t)))
+    (unwind-protect
+        (progn
+          (should (equal (agent-shell--restorable-session loadable)
+                         `((:identifier . test)
+                           (:session-id . "loadable")
+                           (:cwd . "/tmp/")
+                           (:buffer-name . ,(buffer-name loadable)))))
+          (should (equal (map-elt (agent-shell--restorable-session resumable)
+                                  :session-id)
+                         "resumable"))
+          (with-current-buffer resumable
+            (setq default-directory "/tmp"))
+          (should (equal (map-elt (agent-shell--restorable-session resumable)
+                                  :cwd)
+                         "/tmp/"))
+          (should-not (agent-shell--restorable-session unsupported))
+          (should-not (agent-shell--restorable-session no-session)))
+      (seq-do #'kill-buffer (list loadable resumable unsupported no-session)))))
+
+(ert-deftest agent-shell--save-sessions-test ()
+  "Test saving writes restorable sessions, and deletes the file without any."
+  (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (noninteractive nil)
+         (restorable (agent-shell-session-restore-tests--make-shell
+                      :session-id "restorable" :supports-session-load t))
+         (unsupported (agent-shell-session-restore-tests--make-shell
+                       :session-id "unsupported"))
+         (shells (list restorable unsupported)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells)))
+          (agent-shell--save-sessions)
+          (should (equal (agent-shell--read-saved-sessions)
+                         `(((:identifier . test)
+                            (:session-id . "restorable")
+                            (:cwd . "/tmp/")
+                            (:buffer-name . ,(buffer-name restorable))))))
+          (setq shells (list unsupported))
+          (agent-shell--save-sessions)
+          (should-not (file-exists-p agent-shell--saved-sessions-file)))
+      (seq-do #'kill-buffer (list restorable unsupported))
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell--save-sessions-batch-test ()
+  "Test saving is skipped in batch mode."
+  (let ((agent-shell--saved-sessions-file
+         (expand-file-name "sessions.eld" (make-temp-file "sessions" t)))
+        (noninteractive t)
+        (shell (agent-shell-session-restore-tests--make-shell
+                :session-id "restorable" :supports-session-load t)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers)
+                   (lambda () (list shell))))
+          (agent-shell--save-sessions)
+          (should-not (file-exists-p agent-shell--saved-sessions-file)))
+      (kill-buffer shell))))
+
+(ert-deftest agent-shell-restore-all-sessions-test ()
+  "Test restoring starts each restorable session and skips the rest."
+  (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (cwd (file-name-as-directory (make-temp-file "cwd" t)))
+         (taken (generate-new-buffer "Taken @ proj"))
+         (open (agent-shell-session-restore-tests--make-shell
+                :session-id "open" :supports-session-load t))
+         (resuming (agent-shell-session-restore-tests--make-shell
+                    :resume-session-id "resuming"))
+         (config (agent-shell-make-agent-config
+                  :identifier 'test
+                  :mode-line-name "Test"))
+         (agent-shell-agent-configs (list config))
+         (started nil)
+         (warnings nil)
+         (prompt nil))
+    (with-temp-file agent-shell--saved-sessions-file
+      (prin1 `(((:identifier . test)
+                (:session-id . "free")
+                (:cwd . ,cwd)
+                (:buffer-name . "Free @ proj"))
+               ((:identifier . test)
+                (:session-id . "taken")
+                (:cwd . ,cwd)
+                (:buffer-name . ,(buffer-name taken)))
+               ((:identifier . unknown)
+                (:session-id . "unknown")
+                (:cwd . ,cwd)
+                (:buffer-name . "Unknown @ proj"))
+               ((:identifier . test)
+                (:session-id . "gone")
+                (:cwd . "/no/such/dir/")
+                (:buffer-name . "Gone @ proj"))
+               ((:identifier . test)
+                (:session-id . "open")
+                (:cwd . ,cwd)
+                (:buffer-name . "Open @ proj"))
+               ((:identifier . test)
+                (:session-id . "resuming")
+                (:cwd . ,cwd)
+                (:buffer-name . "Resuming @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (question) (setq prompt question) t))
+                  ((symbol-function 'agent-shell-buffers)
+                   (lambda () (list open resuming)))
+                  ((symbol-function 'agent-shell--start)
+                   (lambda (&rest args) (push args started)))
+                  ((symbol-function 'display-warning)
+                   (lambda (_type message &rest _) (push message warnings))))
+          (agent-shell-restore-all-sessions)
+          (should (equal prompt "Restore 4 sessions?"))
+          (should (equal (nreverse started)
+                         `((:config ,config :session-id "free" :cwd ,cwd
+                                    :buffer-name "Free @ proj"
+                                    :new-session t :no-focus t)
+                           (:config ,config :session-id "taken" :cwd ,cwd
+                                    :buffer-name nil
+                                    :new-session t :no-focus t))))
+          (should (equal (nreverse warnings)
+                         '("unknown: no such agent config, skipping restoration"
+                           "test: /no/such/dir/ no longer exists, skipping restoration")))
+          (should-not (file-exists-p agent-shell--saved-sessions-file)))
+      (seq-do #'kill-buffer (list taken open resuming))
+      (delete-directory cwd)
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell-restore-all-sessions-declined-test ()
+  "Test declining keeps the saved sessions."
+  (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld")))
+    (with-temp-file agent-shell--saved-sessions-file
+      (prin1 '(((:identifier . test)
+                (:session-id . "kept")
+                (:cwd . "/tmp/")
+                (:buffer-name . "Kept @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p) #'ignore)
+                  ((symbol-function 'agent-shell--start)
+                   (lambda (&rest _) (error "Should not start"))))
+          (agent-shell-restore-all-sessions)
+          (should (equal (map-elt (seq-first (agent-shell--read-saved-sessions))
+                                  :session-id)
+                         "kept")))
+      (delete-file agent-shell--saved-sessions-file))))
+
+(ert-deftest agent-shell-restore-all-sessions-all-open-test ()
+  "Test restoring when every saved session is already open."
+  (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+        (open (agent-shell-session-restore-tests--make-shell
+               :session-id "open" :supports-session-load t)))
+    (with-temp-file agent-shell--saved-sessions-file
+      (prin1 '(((:identifier . test)
+                (:session-id . "open")
+                (:cwd . "/tmp/")
+                (:buffer-name . "Open @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers)
+                   (lambda () (list open))))
+          (should (equal (cadr (should-error (agent-shell-restore-all-sessions)
+                                             :type 'user-error))
+                         "No sessions to restore")))
+      (kill-buffer open)
+      (delete-file agent-shell--saved-sessions-file))))
+
+(ert-deftest agent-shell-restore-all-sessions-without-sessions-test ()
+  "Test restoring without saved sessions."
+  (let ((agent-shell--saved-sessions-file
+         (expand-file-name "sessions.eld" (make-temp-file "sessions" t))))
+    (should (equal (cadr (should-error (agent-shell-restore-all-sessions)
+                                       :type 'user-error))
+                   "No sessions to restore"))))
+
+(ert-deftest agent-shell--start-buffer-name-test ()
+  "Test `agent-shell--start' names the shell BUFFER-NAME when given."
+  (let ((config (agent-shell-make-agent-config
+                 :identifier 'test
+                 :mode-line-name "Test"
+                 :buffer-name "Test")))
+    (cl-letf (((symbol-function 'shell-maker-start-v2)
+               (lambda (&rest args)
+                 (throw 'started (plist-get args :buffer-name)))))
+      (should (equal (catch 'started
+                       (agent-shell--start :config config
+                                           :cwd "/tmp/"
+                                           :buffer-name "Restored @ proj"))
+                     "Restored @ proj"))
+      (should (string-prefix-p "Test Agent @ "
+                               (catch 'started
+                                 (agent-shell--start :config config
+                                                     :cwd "/tmp/")))))))
+
+(provide 'agent-shell-session-restore-tests)
+;;; agent-shell-session-restore-tests.el ends here

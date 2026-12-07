@@ -1,0 +1,182 @@
+;;; agent-shell-session-restore.el --- Restore shells open when Emacs exited. -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2024 Alvaro Ramirez
+
+;; Author: Alvaro Ramirez https://xenodium.com
+;; URL: https://github.com/xenodium/agent-shell
+
+;; This package is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation; either version 3, or (at your option)
+;; any later version.
+
+;; This package is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;;
+;; Save the sessions of shells open when Emacs exits, so
+;; `agent-shell-restore-all-sessions' can bring them back later.
+;;
+;; Report issues at https://github.com/xenodium/agent-shell/issues
+;;
+;; ✨ Please support this work https://github.com/sponsors/xenodium ✨
+
+;;; Code:
+
+(require 'map)
+(require 'seq)
+
+(declare-function agent-shell--resolve-config-designator "agent-shell")
+(declare-function agent-shell--start "agent-shell")
+(declare-function agent-shell-buffers "agent-shell")
+(declare-function agent-shell-cwd "agent-shell-project")
+
+(defvar agent-shell--state)
+
+(defvar agent-shell--saved-sessions-file
+  (locate-user-emacs-file "agent-shell/sessions.eld")
+  "File holding the sessions of shells open when Emacs last exited.")
+
+(defun agent-shell--restorable-session (shell-buffer)
+  "Return what restoring SHELL-BUFFER's session needs, or nil.
+
+Nil when the shell has no session yet, or its agent supports neither
+`session/load' nor `session/resume'.
+
+For example, for a Claude Code shell in ~/proj/, returns
+\\='((:identifier . claude-code)
+    (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
+    (:cwd . \"/Users/me/proj/\")
+    (:buffer-name . \"Claude Code Agent @ proj\"))"
+  (with-current-buffer shell-buffer
+    (when-let* ((session-id (map-nested-elt agent-shell--state '(:session :id)))
+                ((or (map-elt agent-shell--state :supports-session-load)
+                     (map-elt agent-shell--state :supports-session-resume))))
+      (list (cons :identifier (map-nested-elt agent-shell--state
+                                              '(:agent-config :identifier)))
+            (cons :session-id session-id)
+            (cons :cwd (file-name-as-directory (agent-shell-cwd)))
+            (cons :buffer-name (buffer-name))))))
+
+(defun agent-shell--save-sessions ()
+  "Save the restorable sessions of all shells to a file.
+
+The file is `agent-shell--saved-sessions-file', holding a list of
+`agent-shell--restorable-session' values, replacing any saved earlier.
+With none to save, the file is deleted instead.  Skipped in batch mode.
+
+Added to `kill-emacs-hook' when a shell starts."
+  (unless noninteractive
+    (with-demoted-errors "agent-shell: Could not save sessions: %S"
+      (if-let* ((sessions (seq-keep #'agent-shell--restorable-session
+                                    (agent-shell-buffers))))
+          (progn
+            (make-directory (file-name-directory agent-shell--saved-sessions-file) t)
+            (with-temp-file agent-shell--saved-sessions-file
+              (let ((print-length nil)
+                    (print-level nil))
+                (prin1 sessions (current-buffer)))))
+        (when (file-exists-p agent-shell--saved-sessions-file)
+          (delete-file agent-shell--saved-sessions-file))))))
+
+(defun agent-shell--read-saved-sessions ()
+  "Return the sessions in `agent-shell--saved-sessions-file'.
+
+As written by `agent-shell--save-sessions'.  A missing or unreadable
+file holds none.
+
+For example, with one Claude Code shell open at exit, returns
+\\='(((:identifier . claude-code)
+     (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
+     (:cwd . \"/Users/me/proj/\")
+     (:buffer-name . \"Claude Code Agent @ proj\")))"
+  (when (file-readable-p agent-shell--saved-sessions-file)
+    (with-temp-buffer
+      (insert-file-contents agent-shell--saved-sessions-file)
+      (when-let* ((sessions (ignore-errors (read (current-buffer))))
+                  ((proper-list-p sessions)))
+        sessions))))
+
+(defun agent-shell--session-open-p (session)
+  "Return the shell already holding SESSION's id, or nil.
+
+Counts a shell still resuming a session as holding it.
+
+For example, with \"Claude Code Agent @ proj\" open on session
+\"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\", returns that shell's
+buffer for a SESSION with that `:session-id'."
+  (seq-find (lambda (shell-buffer)
+              (let ((state (buffer-local-value 'agent-shell--state shell-buffer)))
+                (member (map-elt session :session-id)
+                        (list (map-nested-elt state '(:session :id))
+                              (map-elt state :resume-session-id)))))
+            (agent-shell-buffers)))
+
+;;;###autoload
+(defun agent-shell-restore-all-sessions ()
+  "Restore the sessions of shells open when Emacs last exited.
+
+Asks first, for example:
+
+  Restore 3 sessions? (y or n)
+
+Each shell starts in the background, in its original directory and
+under its original buffer name (unless that name is taken).
+`agent-shell-session-restore-verbosity' decides how much of each
+conversation is shown.
+
+Sessions already open in a shell are left out.  Those whose agent is
+no longer in `agent-shell-agent-configs', or whose directory no longer
+exists, are skipped with a warning.  Saved sessions are forgotten once
+restored."
+  (interactive)
+  (let ((sessions (or (seq-remove #'agent-shell--session-open-p
+                                  (agent-shell--read-saved-sessions))
+                      (user-error "No sessions to restore"))))
+    (when (y-or-n-p (format "Restore %d session%s?"
+                            (seq-length sessions)
+                            (if (= (seq-length sessions) 1) "" "s")))
+      (let ((restored 0))
+        (seq-doseq (session sessions)
+          (let ((config (agent-shell--resolve-config-designator
+                         (map-elt session :identifier))))
+            (cond
+             ((not config)
+              (display-warning 'agent-shell
+                               (format "%s: no such agent config, skipping restoration"
+                                       (map-elt session :identifier))))
+             ((not (file-directory-p (map-elt session :cwd)))
+              (display-warning 'agent-shell
+                               (format "%s: %s no longer exists, skipping restoration"
+                                       (map-elt session :identifier)
+                                       (map-elt session :cwd))))
+             (t
+              (condition-case err
+                  (progn
+                    (agent-shell--start
+                     :config config
+                     :session-id (map-elt session :session-id)
+                     :cwd (map-elt session :cwd)
+                     :buffer-name (unless (get-buffer (map-elt session :buffer-name))
+                                    (map-elt session :buffer-name))
+                     :new-session t
+                     :no-focus t)
+                    (setq restored (1+ restored)))
+                (error
+                 (display-warning 'agent-shell
+                                  (format "%s: %s, skipping restoration"
+                                          (map-elt session :identifier)
+                                          (error-message-string err)))))))))
+        (delete-file agent-shell--saved-sessions-file)
+        (message "Restored %d of %d session%s" restored (seq-length sessions)
+                 (if (= (seq-length sessions) 1) "" "s"))))))
+
+(provide 'agent-shell-session-restore)
+
+;;; agent-shell-session-restore.el ends here
