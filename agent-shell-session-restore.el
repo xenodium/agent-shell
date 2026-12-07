@@ -46,8 +46,11 @@
 (defun agent-shell--restorable-session (shell-buffer)
   "Return what restoring SHELL-BUFFER's session needs, or nil.
 
-Nil when the shell has no session yet, or its agent supports neither
-`session/load' nor `session/resume'.
+Nil when the shell has no session yet, its agent supports neither
+`session/load' nor `session/resume', or the session was never used: not
+resumed and never prompted.  Agents may not keep such sessions (Claude
+Code only does after the first prompt), so there would be nothing to
+restore.
 
 For example, for a Claude Code shell in ~/proj/, returns
 \\='((:identifier . claude-code)
@@ -57,7 +60,9 @@ For example, for a Claude Code shell in ~/proj/, returns
   (with-current-buffer shell-buffer
     (when-let* ((session-id (map-nested-elt agent-shell--state '(:session :id)))
                 ((or (map-elt agent-shell--state :supports-session-load)
-                     (map-elt agent-shell--state :supports-session-resume))))
+                     (map-elt agent-shell--state :supports-session-resume)))
+                ((or (equal (map-elt agent-shell--state :resume-session-id) session-id)
+                     (> (map-elt agent-shell--state :request-count) 0))))
       (list (cons :identifier (map-nested-elt agent-shell--state
                                               '(:agent-config :identifier)))
             (cons :session-id session-id)
@@ -70,6 +75,14 @@ For example, for a Claude Code shell in ~/proj/, returns
 The file is `agent-shell--saved-sessions-file', holding a list of
 `agent-shell--restorable-session' values, replacing any saved earlier.
 With none to save, the file is deleted instead.  Skipped in batch mode.
+
+For example, with one prompted Claude Code shell open in ~/proj/, the
+file holds:
+
+  (((:identifier . claude-code)
+    (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
+    (:cwd . \"/Users/me/proj/\")
+    (:buffer-name . \"Claude Code Agent @ proj\")))
 
 Added to `kill-emacs-hook' when a shell starts."
   (unless noninteractive

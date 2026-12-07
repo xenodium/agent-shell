@@ -9,11 +9,12 @@
 (cl-defun agent-shell-session-restore-tests--make-shell (&key session-id
                                                                 resume-session-id
                                                                 supports-session-load
-                                                                supports-session-resume)
+                                                                supports-session-resume
+                                                                (request-count 0))
   "Return a fake shell buffer with the given session state.
 
-Its state holds SESSION-ID, RESUME-SESSION-ID, SUPPORTS-SESSION-LOAD
-and SUPPORTS-SESSION-RESUME."
+Its state holds SESSION-ID, RESUME-SESSION-ID, SUPPORTS-SESSION-LOAD,
+SUPPORTS-SESSION-RESUME and REQUEST-COUNT."
   (let ((buffer (generate-new-buffer "*agent-shell-session-restore-test*")))
     (with-current-buffer buffer
       (setq default-directory "/tmp/")
@@ -26,19 +27,29 @@ and SUPPORTS-SESSION-RESUME."
       (map-put! agent-shell--state :session (list (cons :id session-id)))
       (map-put! agent-shell--state :resume-session-id resume-session-id)
       (map-put! agent-shell--state :supports-session-load supports-session-load)
-      (map-put! agent-shell--state :supports-session-resume supports-session-resume))
+      (map-put! agent-shell--state :supports-session-resume supports-session-resume)
+      (map-put! agent-shell--state :request-count request-count))
     buffer))
 
 (ert-deftest agent-shell--restorable-session-test ()
-  "Test only shells with a session their agent can restore are restorable."
+  "Test only used sessions their agent can restore are restorable.
+
+Used means resumed into the shell, or prompted from it."
   (let ((loadable (agent-shell-session-restore-tests--make-shell
-                   :session-id "loadable" :supports-session-load t))
+                   :session-id "loadable" :supports-session-load t
+                   :request-count 1))
         (resumable (agent-shell-session-restore-tests--make-shell
-                    :session-id "resumable" :supports-session-resume t))
+                    :session-id "resumable" :resume-session-id "resumable"
+                    :supports-session-resume t))
         (unsupported (agent-shell-session-restore-tests--make-shell
-                      :session-id "unsupported"))
+                      :session-id "unsupported" :request-count 1))
         (no-session (agent-shell-session-restore-tests--make-shell
-                     :supports-session-load t)))
+                     :supports-session-load t :request-count 1))
+        (unprompted (agent-shell-session-restore-tests--make-shell
+                     :session-id "unprompted" :supports-session-load t))
+        (resumed-another (agent-shell-session-restore-tests--make-shell
+                          :session-id "new" :resume-session-id "old"
+                          :supports-session-load t)))
     (unwind-protect
         (progn
           (should (equal (agent-shell--restorable-session loadable)
@@ -55,17 +66,21 @@ and SUPPORTS-SESSION-RESUME."
                                   :cwd)
                          "/tmp/"))
           (should-not (agent-shell--restorable-session unsupported))
-          (should-not (agent-shell--restorable-session no-session)))
-      (seq-do #'kill-buffer (list loadable resumable unsupported no-session)))))
+          (should-not (agent-shell--restorable-session no-session))
+          (should-not (agent-shell--restorable-session unprompted))
+          (should-not (agent-shell--restorable-session resumed-another)))
+      (seq-do #'kill-buffer (list loadable resumable unsupported no-session
+                                  unprompted resumed-another)))))
 
 (ert-deftest agent-shell--save-sessions-test ()
   "Test saving writes restorable sessions, and deletes the file without any."
   (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
          (noninteractive nil)
          (restorable (agent-shell-session-restore-tests--make-shell
-                      :session-id "restorable" :supports-session-load t))
+                      :session-id "restorable" :supports-session-load t
+                      :request-count 1))
          (unsupported (agent-shell-session-restore-tests--make-shell
-                       :session-id "unsupported"))
+                       :session-id "unsupported" :request-count 1))
          (shells (list restorable unsupported)))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells)))
@@ -88,7 +103,8 @@ and SUPPORTS-SESSION-RESUME."
          (expand-file-name "sessions.eld" (make-temp-file "sessions" t)))
         (noninteractive t)
         (shell (agent-shell-session-restore-tests--make-shell
-                :session-id "restorable" :supports-session-load t)))
+                :session-id "restorable" :supports-session-load t
+                :request-count 1)))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers)
                    (lambda () (list shell))))
