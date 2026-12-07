@@ -5318,6 +5318,30 @@ Text/navigable files open in Emacs; binary files open externally."
       (delete-file binary)
       (delete-directory dir))))
 
+(ert-deftest agent-shell-markdown--open-local-link-image-test ()
+  "Test `agent-shell-markdown--open-local-link' opens images in Emacs.
+Only when Emacs can display them, otherwise they open externally."
+  (let ((image (make-temp-file "agent-shell-ol-image" nil ".png"))
+        (action nil))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'binary))
+            (with-temp-file image (insert "\x89PNG\r\n\x1a\n\0\0")))
+          (cl-letf (((symbol-function 'agent-shell-markdown--open-externally)
+                     (lambda (f) (setq action (cons 'external f))))
+                    ((symbol-function 'image-supported-file-p)
+                     (lambda (f) (when (string-suffix-p ".png" f) 'png)))
+                    (agent-shell-markdown-open-file-function
+                     (lambda (path) (setq action (cons 'in-emacs path)) nil)))
+            (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t)))
+              (should (agent-shell-markdown--open-local-link (concat "file://" image))))
+            (should (equal action (cons 'in-emacs image)))
+            (setq action nil)
+            (cl-letf (((symbol-function 'display-images-p) #'ignore))
+              (should (agent-shell-markdown--open-local-link (concat "file://" image))))
+            (should (equal action (cons 'external image)))))
+      (delete-file image))))
+
 (ert-deftest agent-shell-markdown--parse-local-link-lines-test ()
   "Test `agent-shell-markdown--parse-local-link' reads lines and ranges.
 

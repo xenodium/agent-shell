@@ -5578,12 +5578,15 @@ Return non-nil if handled, nil otherwise.
 
 Text/navigable files open in Emacs, jumping to the `#Lnnn' line when URL
 carries one and selecting the lines when it carries a `#Lnnn-Lnnn'
-range (see `agent-shell-markdown-visit-file').  Binary files (which
-Emacs can't usefully display) instead prompt to open with the operating
-system's default program, ignoring any line (a line number is
-meaningless for binary)."
+range (see `agent-shell-markdown-visit-file').  So do images Emacs can
+display, like \"file:///tmp/meme.png\" in a graphical frame.  Other
+binary files (which Emacs can't usefully display) instead prompt to
+open with the operating system's default program, ignoring any line (a
+line number is meaningless for binary)."
   (when-let* ((parsed (agent-shell-markdown--parse-local-link url)))
-    (if (agent-shell-markdown--binary-file-p (map-elt parsed :file))
+    (if (and (agent-shell-markdown--binary-file-p (map-elt parsed :file))
+             (not (and (display-images-p)
+                       (image-supported-file-p (map-elt parsed :file)))))
         (agent-shell-markdown--open-externally (map-elt parsed :file))
       (agent-shell-markdown-visit-file
        :file (map-elt parsed :file)
