@@ -9344,16 +9344,14 @@ For example, with a function returning (session-id . \"abc\"):
                                                    :on-session-init (lambda ()
                                                                       (agent-shell--render-pending-restore (agent-shell--state))
                                                                       (funcall on-session-init))))
-                                    :on-failure (lambda (_acp-error _raw-message)
+                                    :on-failure (lambda (acp-error _raw-message)
                                                   (map-put! (agent-shell--state) :pending-restore nil)
-                                                  (agent-shell--update-bootstrapping-fragment
-                                                   :state (agent-shell--state)
-                                                   :block-id "restore_fallback"
-                                                   :body (agent-shell--make-boxed-message
-                                                          :text "Warning: Could not load existing session. Starting new"))
-                                                  (agent-shell--initiate-new-session
-                                                   :shell-buffer shell-buffer
-                                                   :on-session-init on-session-init))))
+                                                  ;; So `agent-shell-reload' can retry it.
+                                                  (map-put! (agent-shell--state) :resume-session-id acp-session-id)
+                                                  (agent-shell--fail-shell
+                                                   (agent-shell--resume-failure-message
+                                                    :session-id acp-session-id
+                                                    :reason (map-elt acp-error 'message))))))
                                (agent-shell--initiate-new-session
                                 :shell-buffer shell-buffer
                                 :on-session-init on-session-init)))))

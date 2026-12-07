@@ -4980,6 +4980,45 @@ A failed load stays on the fork."
           (should session-init-called)
           (should-not list-and-load-called))))))
 
+(ert-deftest agent-shell--initiate-session-list-and-load-failure-test ()
+  "Test failing to load the picked session fails the shell.
+
+It doesn't fall back to a new session, and records the session so
+`agent-shell-reload' can retry it."
+  (with-temp-buffer
+    (setq major-mode 'agent-shell-mode)
+    (let ((agent-shell-session-strategy 'latest)
+          (failed-with nil))
+      (setq-local agent-shell--state (agent-shell--make-state :buffer (current-buffer)))
+      (map-put! agent-shell--state :client 'test-client)
+      (map-put! agent-shell--state :supports-session-list t)
+      (map-put! agent-shell--state :supports-session-load t)
+      (cl-letf (((symbol-function 'agent-shell--update-fragment) #'ignore)
+                ((symbol-function 'agent-shell--update-header-and-mode-line) #'ignore)
+                ((symbol-function 'agent-shell-cwd) (lambda () "/tmp"))
+                ((symbol-function 'agent-shell--resolve-path) #'identity)
+                ((symbol-function 'agent-shell--mcp-servers) (lambda () []))
+                ((symbol-function 'agent-shell--initiate-new-session)
+                 (lambda (&rest _) (error "Should not start a new session")))
+                ((symbol-function 'agent-shell--fail-shell)
+                 (lambda (failure) (setq failed-with failure)))
+                ((symbol-function 'acp-send-request)
+                 (lambda (&rest args)
+                   (pcase (map-elt (plist-get args :request) :method)
+                     ("session/list"
+                      (funcall (plist-get args :on-success)
+                               '((sessions . [((sessionId . "session-123")
+                                               (cwd . "/tmp"))]))))
+                     ("session/load"
+                      (funcall (plist-get args :on-failure)
+                               '((code . -32603) (message . "Resource not found"))
+                               nil))))))
+        (agent-shell--initiate-session
+         :shell-buffer (current-buffer)
+         :on-session-init (lambda () (error "Should not init a session"))))
+      (should (equal failed-with "Couldn't resume session session-123: Resource not found"))
+      (should (equal (map-elt agent-shell--state :resume-session-id) "session-123")))))
+
 (ert-deftest agent-shell--initiate-session-prefers-list-and-load-when-supported ()
   "Test `agent-shell--initiate-session' prefers session/list + session/load."
   (with-temp-buffer
