@@ -2730,6 +2730,7 @@ See also `agent-shell-confirm-interrupt'."
          ;; nothing: it wedged the very prompt the user was typing into.
          ;; `agent-shell-restart' (or killing the buffer) is how to abandon
          ;; a bootstrap that never finishes.
+         (agent-shell--user-error-if-failed)
          (user-error "Starting agent, please wait"))))
 
 (cl-defun agent-shell--make-shell-maker-config (&key prompt prompt-regexp)
@@ -4810,6 +4811,27 @@ DIFFS is a list of diff infos as returned by
                    (agent-shell--live-input-prompt-p comint-last-prompt))
         (agent-shell--finish-output :config shell-maker--config
                                    :success t)))))
+
+(cl-defun agent-shell--make-bootstrap-failure-handler (&key state shell-buffer failure)
+  "Return an ACP failure handler for a step starting SHELL-BUFFER's session.
+
+Reports the error as `agent-shell--make-error-handler' does with STATE,
+then marks the shell failed with FAILURE and the agent's reason (see
+`agent-shell--fail-shell'), as it has no session to carry on with.
+
+For example, with FAILURE \"Couldn't initialize agent\" and the agent
+answering \"Unsupported protocol version\", the shell's failure reads:
+
+  Couldn't initialize agent: Unsupported protocol version"
+  (lambda (acp-error raw-message)
+    (funcall (agent-shell--make-error-handler :state state :shell-buffer shell-buffer)
+             acp-error raw-message)
+    (when (buffer-live-p shell-buffer)
+      (with-current-buffer shell-buffer
+        (agent-shell--fail-shell
+         (if-let* ((reason (map-elt acp-error 'message)))
+             (format "%s: %s" failure reason)
+           failure))))))
 
 (defun agent-shell--save-tool-call (state tool-call-id tool-call)
   "Store TOOL-CALL with TOOL-CALL-ID in STATE's :tool-calls alist."
@@ -7814,8 +7836,10 @@ Must provide ON-INITIATED (lambda ())."
                                agent-capabilities))))
                    (agent-shell--emit-event :event 'init-handshake))
                  (funcall on-initiated))
-   :on-failure (agent-shell--make-error-handler
-                :state agent-shell--state :shell-buffer shell-buffer)))
+   :on-failure (agent-shell--make-bootstrap-failure-handler
+                :state agent-shell--state
+                :shell-buffer shell-buffer
+                :failure "Couldn't initialize agent")))
 
 (cl-defun agent-shell--authenticate (&key shell-buffer on-authenticated)
   "Initiate ACP authentication with SHELL-BUFFER.
@@ -7837,8 +7861,10 @@ Must provide ON-AUTHENTICATED (lambda ())."
                      (with-current-buffer shell-buffer
                        (agent-shell--emit-event :event 'init-authenticate))
                      (funcall on-authenticated))
-       :on-failure (agent-shell--make-error-handler
-                    :state (agent-shell--state) :shell-buffer shell-buffer))
+       :on-failure (agent-shell--make-bootstrap-failure-handler
+                    :state (agent-shell--state)
+                    :shell-buffer shell-buffer
+                    :failure "Couldn't authenticate"))
     (agent-shell--update-fragment
      :state (agent-shell--state)
      :block-id "bootstrap-misconfigured"
@@ -8647,8 +8673,10 @@ overwrites an existing fragment with equivalent content."
                  (agent-shell--update-header-and-mode-line)
                  (agent-shell--emit-event :event 'init-session)
                  (funcall on-session-init))
-   :on-failure (agent-shell--make-error-handler
-                :state agent-shell--state :shell-buffer shell-buffer)))
+   :on-failure (agent-shell--make-bootstrap-failure-handler
+                :state agent-shell--state
+                :shell-buffer shell-buffer
+                :failure "Couldn't create session")))
 
 (defun agent-shell--use-session-load-p (state)
   "Return non-nil when STATE should restore via `session/load'.
@@ -8959,49 +8987,61 @@ REASON, when non-nil, is the agent's error message.  For example:
   "Signal a `user-error' when SHELL-BUFFER's `agent-shell-status' is `failed'.
 
 SHELL-BUFFER defaults to the current buffer.  Called before sending to
-or inserting into a shell.  The error carries the shell's `:failure', for
+or inserting into a shell.  The error carries the shell's `:failure', and
+offers \\[agent-shell-reload] when there's a session to retry, for
 example:
 
   Couldn't resume session abc: Session not found.  Try
-  \\[agent-shell-reload], or \\[agent-shell-restart] for a new session"
-  (when-let* ((failure (map-elt (buffer-local-value 'agent-shell--state
-                                                    (or shell-buffer (current-buffer)))
-                                 :failure)))
-    (user-error "%s" (format "%s.  Try M-x agent-shell-reload, \
-or M-x agent-shell-restart for a new session"
-                             failure))))
+  \\[agent-shell-reload], or \\[agent-shell-restart] for a new session
 
-(cl-defun agent-shell--fail-session-resume (&key session-id reason)
-  "Mark the current shell failed because SESSION-ID couldn't be resumed.
+or otherwise:
 
-REASON, when non-nil, is the agent's error message.  Shows the failure
-in the shell, shuts down the agent, removes the live prompt (copying
-anything typed at it to the kill ring) and makes the buffer read-only.
-`agent-shell-status' then returns `failed'.
+  Couldn't initialize agent: Unsupported protocol version.  Try
+  \\[agent-shell-restart] for a new session"
+  (let ((state (buffer-local-value 'agent-shell--state
+                                   (or shell-buffer (current-buffer)))))
+    (when-let* ((failure (map-elt state :failure)))
+      (user-error "%s" (format "%s.  Try %sM-x agent-shell-restart for a new session"
+                               failure
+                               (if (map-elt state :resume-session-id)
+                                   "M-x agent-shell-reload, or "
+                                 ""))))))
 
-For example, ends the shell with a box reading:
+(defun agent-shell--fail-shell (failure)
+  "Mark the current shell failed with FAILURE, a message, leaving no prompt.
+
+For a shell left without a session, say when resuming one or starting
+the agent fails.  Shows FAILURE in the shell, shuts down the agent,
+removes the live prompt (copying anything typed at it to the kill ring)
+and makes the buffer read-only.  `agent-shell-status' then returns
+`failed'.
+
+For example, ends a shell resuming session abc with a box reading:
 
   Couldn't resume session abc: Session not found
 
   \\[agent-shell-reload] retries.
-  \\[agent-shell-restart] starts a new session."
-  (let ((text (agent-shell--resume-failure-message :session-id session-id
-                                                   :reason reason)))
-    (map-put! (agent-shell--state) :failure text)
-    (agent-shell--update-bootstrapping-fragment
-     :state (agent-shell--state)
-     :block-id "resume_failed"
-     :body (agent-shell--make-boxed-message
-            :text (format "%s
+  \\[agent-shell-restart] starts a new session.
 
-M-x agent-shell-reload retries.
-M-x agent-shell-restart starts a new session." text)))
-    (agent-shell--shutdown)
-    (if-let* ((input (agent-shell--prompt-input)))
-        (progn
-          (kill-new input)
-          (message "%s (unsent input copied to the kill ring)" text))
-      (message "%s" text)))
+\\[agent-shell-reload] is only offered when there's a session to retry."
+  (map-put! (agent-shell--state) :failure failure)
+  (agent-shell--update-bootstrapping-fragment
+   :state (agent-shell--state)
+   :block-id "failed"
+   :body (agent-shell--make-boxed-message
+          :text (format "%s
+
+%sM-x agent-shell-restart starts a new session."
+                        failure
+                        (if (map-elt (agent-shell--state) :resume-session-id)
+                            "M-x agent-shell-reload retries.\n"
+                          ""))))
+  (agent-shell--shutdown)
+  (if-let* ((input (agent-shell--prompt-input)))
+      (progn
+        (kill-new input)
+        (message "%s (unsent input copied to the kill ring)" failure))
+    (message "%s" failure))
   (when (agent-shell--live-input-prompt-p comint-last-prompt)
     (let ((inhibit-read-only t))
       (delete-region (car comint-last-prompt) (point-max))))
@@ -9012,8 +9052,8 @@ M-x agent-shell-restart starts a new session." text)))
 
 SESSION-TITLE is an optional display title for the resumed session.
 
-ON-FAILURE (lambda ()), when non-nil, replaces the default,
-`agent-shell--fail-session-resume'."
+ON-FAILURE (lambda ()), when non-nil, replaces the default of failing
+the shell (see `agent-shell--fail-shell')."
   (agent-shell--update-bootstrapping-fragment
    :state (agent-shell--state)
    :block-id "starting"
@@ -9074,9 +9114,10 @@ ON-FAILURE (lambda ()), when non-nil, replaces the default,
                    (map-put! (agent-shell--state) :pending-restore nil)
                    (if on-failure
                        (funcall on-failure)
-                     (agent-shell--fail-session-resume
-                      :session-id session-id
-                      :reason (map-elt acp-error 'message)))))))
+                     (agent-shell--fail-shell
+                      (agent-shell--resume-failure-message
+                       :session-id session-id
+                       :reason (map-elt acp-error 'message))))))))
 
 (cl-defun agent-shell--initiate-session-fork-by-id (&key session-id shell-buffer on-session-init)
   "Fork session SESSION-ID with SHELL-BUFFER and ON-SESSION-INIT."
@@ -9133,8 +9174,10 @@ ON-FAILURE (lambda ()), when non-nil, replaces the default,
                                       (agent-shell--finalize-session-init
                                        :on-session-init on-session-init)))
                      (agent-shell--finalize-session-init :on-session-init on-session-init))))
-   :on-failure (agent-shell--make-error-handler
-                :state (agent-shell--state) :shell-buffer shell-buffer)))
+   :on-failure (agent-shell--make-bootstrap-failure-handler
+                :state (agent-shell--state)
+                :shell-buffer shell-buffer
+                :failure (format "Couldn't fork session %s" session-id))))
 
 (cl-defun agent-shell--list-sessions (&key state cwd buffer cursor seen-cursors
                                            sessions

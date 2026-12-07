@@ -4816,7 +4816,7 @@ so the command must not append a second time."
           (should shutdown)
           (should (string-match-p
                    (regexp-quote "Couldn't resume session abc: Session not found")
-                   (or (map-elt fragments "resume_failed") "")))
+                   (or (map-elt fragments "failed") "")))
           (should (equal (buffer-string) "Welcome\n"))
           (should buffer-read-only)
           (should (equal (substring-no-properties (car kill-ring)) "typed early"))
@@ -4824,6 +4824,54 @@ so the command must not append a second time."
                                              :type 'user-error))
                          "Couldn't resume session abc: Session not found.  \
 Try M-x agent-shell-reload, or M-x agent-shell-restart for a new session")))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell--initiate-handshake-failure-test ()
+  "Test a failed initialize leaves the shell failed, without a prompt.
+
+With no session to retry, only `agent-shell-restart' is offered."
+  (let ((shell-buffer (generate-new-buffer " *agent-shell-handshake-failure-test*"))
+        (fragments nil)
+        (reported nil)
+        (shutdown nil))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (setq major-mode 'agent-shell-mode)
+          (setq-local agent-shell--state
+                      (agent-shell--make-state :buffer shell-buffer))
+          (insert "Welcome\n")
+          (let ((prompt-start (point-marker)))
+            (insert (propertize "Claude> " 'field 'prompt))
+            (setq-local comint-last-prompt (cons prompt-start (point-marker))))
+          (cl-letf (((symbol-function 'agent-shell--update-fragment)
+                     (lambda (&rest args)
+                       (push (cons (plist-get args :block-id) (plist-get args :body))
+                             fragments)))
+                    ((symbol-function 'agent-shell--make-error-handler)
+                     (lambda (&rest _)
+                       (lambda (acp-error _raw-message) (setq reported acp-error))))
+                    ((symbol-function 'agent-shell--shutdown)
+                     (lambda () (setq shutdown t)))
+                    ((symbol-function 'agent-shell--send-request)
+                     (lambda (&rest args)
+                       (funcall (plist-get args :on-failure)
+                                '((code . -32603) (message . "Unsupported protocol version"))
+                                nil))))
+            (agent-shell--initiate-handshake :shell-buffer shell-buffer
+                                             :on-initiated #'ignore))
+          (should (equal (map-elt reported 'message) "Unsupported protocol version"))
+          (should (eq (agent-shell-status) 'failed))
+          (should (equal (map-elt agent-shell--state :failure)
+                         "Couldn't initialize agent: Unsupported protocol version"))
+          (should shutdown)
+          (should (equal (buffer-string) "Welcome\n"))
+          (should buffer-read-only)
+          (should-not (string-match-p "agent-shell-reload"
+                                      (or (map-elt fragments "failed") "")))
+          (should (equal (cadr (should-error (agent-shell--user-error-if-failed)
+                                             :type 'user-error))
+                         "Couldn't initialize agent: Unsupported protocol version.  \
+Try M-x agent-shell-restart for a new session")))
       (kill-buffer shell-buffer))))
 
 (ert-deftest agent-shell-failed-guards-test ()
@@ -4838,6 +4886,9 @@ Try M-x agent-shell-reload, or M-x agent-shell-restart for a new session")))
           (map-put! agent-shell--state :failure "Couldn't resume session abc")
           (should (eq (agent-shell-status) 'failed))
           (should-error (agent-shell-submit) :type 'user-error)
+          (should (string-prefix-p "Couldn't resume session abc"
+                                   (cadr (should-error (agent-shell-interrupt)
+                                                       :type 'user-error))))
           (should-error (agent-shell--insert-to-shell-buffer :shell-buffer shell-buffer
                                                              :text "hello")
                         :type 'user-error))
