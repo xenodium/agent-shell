@@ -4690,16 +4690,99 @@ so the command must not append a second time."
                    "Agent repeated a session/list cursor"))))
 
 (ert-deftest agent-shell--resume-failure-message-test ()
-  "Test the resume failure message describes each strategy's fallback."
-  (dolist (case '((latest . "Couldn't resume session abc. Loading the latest session.")
-                  (prompt . "Couldn't resume session abc. Pick another session to load.")
-                  (new . "Couldn't resume session abc. Starting a new one.")
-                  (new-deferred . "Couldn't resume session abc. Starting a new one.")))
-    (let ((agent-shell-session-strategy (car case)))
-      (should (equal (agent-shell--resume-failure-message :session-id "abc") (cdr case)))))
-  (let ((agent-shell-session-strategy (lambda (_context) 'latest)))
-    (should (equal (agent-shell--resume-failure-message :session-id "abc")
-                   "Couldn't resume session abc. Choosing another session."))))
+  "Test the resume failure message includes the agent's reason when given."
+  (should (equal (agent-shell--resume-failure-message :session-id "abc"
+                                                      :reason "Session not found")
+                 "Couldn't resume session abc: Session not found"))
+  (should (equal (agent-shell--resume-failure-message :session-id "abc")
+                 "Couldn't resume session abc")))
+
+(ert-deftest agent-shell--initiate-session-resume-by-id-failure-test ()
+  "Test a failed resume marks the shell failed instead of offering another session."
+  (let ((shell-buffer (generate-new-buffer " *agent-shell-resume-failure-test*"))
+        (fragments nil)
+        (shutdown nil)
+        (kill-ring nil)
+        (agent-shell-session-strategy 'prompt))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (setq major-mode 'agent-shell-mode)
+          (setq-local agent-shell--state
+                      (agent-shell--make-state :buffer shell-buffer))
+          (map-put! agent-shell--state :resume-session-id "abc")
+          (map-put! agent-shell--state :supports-session-resume t)
+          (insert "Welcome\n")
+          (let ((prompt-start (point-marker)))
+            (insert (propertize "Claude> " 'field 'prompt))
+            (setq-local comint-last-prompt (cons prompt-start (point-marker))))
+          (insert "typed early")
+          (cl-letf (((symbol-function 'agent-shell--update-fragment)
+                     (lambda (&rest args)
+                       (push (cons (plist-get args :block-id) (plist-get args :body))
+                             fragments)))
+                    ((symbol-function 'agent-shell--shutdown)
+                     (lambda () (setq shutdown t)))
+                    ((symbol-function 'agent-shell--initiate-session-list-and-load)
+                     (lambda (&rest _) (error "Should not fall back")))
+                    ((symbol-function 'agent-shell-cwd) (lambda () "/tmp"))
+                    ((symbol-function 'agent-shell--resolve-path) #'identity)
+                    ((symbol-function 'agent-shell--mcp-servers) (lambda () []))
+                    ((symbol-function 'acp-send-request)
+                     (lambda (&rest args)
+                       (funcall (plist-get args :on-failure)
+                                '((code . -32603) (message . "Session not found"))
+                                nil))))
+            (agent-shell--initiate-session-resume-by-id
+             :session-id "abc"
+             :on-session-init #'ignore))
+          (should (eq (agent-shell-status) 'failed))
+          (should shutdown)
+          (should (string-match-p
+                   (regexp-quote "Couldn't resume session abc: Session not found")
+                   (or (map-elt fragments "resume_failed") "")))
+          (should (equal (buffer-string) "Welcome\n"))
+          (should buffer-read-only)
+          (should (equal (substring-no-properties (car kill-ring)) "typed early"))
+          (should (equal (cadr (should-error (agent-shell--user-error-if-failed)
+                                             :type 'user-error))
+                         "Couldn't resume session abc: Session not found.  \
+Try M-x agent-shell-reload, or M-x agent-shell-restart for a new session")))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell-failed-guards-test ()
+  "Test a failed shell refuses submitting and inserting."
+  (let ((shell-buffer (generate-new-buffer " *agent-shell-failed-guards-test*")))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (setq major-mode 'agent-shell-mode)
+          (setq-local agent-shell--state
+                      (agent-shell--make-state :buffer shell-buffer))
+          (map-put! agent-shell--state :resume-session-id "abc")
+          (map-put! agent-shell--state :failure "Couldn't resume session abc")
+          (should (eq (agent-shell-status) 'failed))
+          (should-error (agent-shell-submit) :type 'user-error)
+          (should-error (agent-shell--insert-to-shell-buffer :shell-buffer shell-buffer
+                                                             :text "hello")
+                        :type 'user-error))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell-reload-retries-failed-resume-test ()
+  "Test reloading a shell that couldn't resume retries its session."
+  (let ((shell-buffer (generate-new-buffer " *agent-shell-reload-retry-test*"))
+        (restarted-with nil))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (setq-local agent-shell--state
+                      (agent-shell--make-state :buffer shell-buffer))
+          (map-put! agent-shell--state :resume-session-id "abc")
+          (map-put! agent-shell--state :failure "Couldn't resume session abc")
+          (cl-letf (((symbol-function 'agent-shell--current-shell)
+                     (lambda () shell-buffer))
+                    ((symbol-function 'agent-shell-restart)
+                     (lambda (&rest args) (setq restarted-with args))))
+            (agent-shell-reload))
+          (should (equal restarted-with '(:session-id "abc"))))
+      (kill-buffer shell-buffer))))
 
 (ert-deftest agent-shell--initiate-session-fork-by-id-restore-history-test ()
   "Test forking loads the fork only when that restores its history.

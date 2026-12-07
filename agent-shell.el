@@ -1444,6 +1444,7 @@ through to `acp-make-client')."
         (cons :supports-system-prompt nil)
         (cons :supports-steering nil)
         (cons :resume-session-id nil)
+        (cons :failure nil)
         (cons :fork-session-id nil)
         (cons :pending-restore nil)
         (cons :prompt-capabilities nil)
@@ -1566,6 +1567,7 @@ per-start aliasing is disabled (see the `:alias-commands nil' call in
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (user-error "Not in an agent shell"))
+  (agent-shell--user-error-if-failed)
   (unless (or (map-nested-elt agent-shell--state '(:session :id))
               (eq agent-shell-session-strategy 'new-deferred))
     (user-error "Starting agent, please wait"))
@@ -1853,6 +1855,8 @@ Works from both shell and viewport buffers."
 (defun agent-shell-reload ()
   "Reload the current session by restarting with the same session ID.
 
+In a shell whose session couldn't be resumed, retries resuming it.
+
 Works from both shell and viewport buffers."
   (declare (modes agent-shell-mode
                   agent-shell-viewport-view-mode
@@ -1860,8 +1864,10 @@ Works from both shell and viewport buffers."
   (interactive)
   (let* ((shell-buffer (or (agent-shell--current-shell)
                            (user-error "Not in a shell or viewport buffer")))
-         (session-id (map-nested-elt (buffer-local-value 'agent-shell--state shell-buffer)
-                                     '(:session :id))))
+         (state (buffer-local-value 'agent-shell--state shell-buffer))
+         (session-id (or (map-nested-elt state '(:session :id))
+                         (and (eq (agent-shell-status :shell-buffer shell-buffer) 'failed)
+                              (map-elt state :resume-session-id)))))
     (unless session-id
       (user-error "No active session to reload"))
     (agent-shell-restart :session-id session-id)))
@@ -2212,6 +2218,7 @@ buffers are available or nothing was selected."
                                                      'face (pcase (map-elt e :status)
                                                              ("busy" 'agent-shell-warning)
                                                              ("blocked" 'agent-shell-error)
+                                                             ("failed" 'agent-shell-error)
                                                              (_ 'agent-shell-success)))
                                          (1+ status-width))
                              (propertize (map-elt e :title)
@@ -2655,11 +2662,14 @@ When nil, check if any permission request is pending."
 When SHELL-BUFFER is non-nil, check that buffer instead of the current one.
 
 Returns one of:
+  `failed'  - Shell can't be used, for example its session couldn't
+              be resumed (see `:failure' in `agent-shell--state').
   `busy'    - Agent is actively processing.
   `blocked' - Agent is waiting for a permission response.
   `ready'   - Agent is idle and ready for input."
   (with-current-buffer (or shell-buffer (current-buffer))
     (cond
+     ((map-elt agent-shell--state :failure) 'failed)
      ((and (shell-maker-busy)
            (or (agent-shell--permission-pending-p)
                (agent-shell-elicitation--pending-p))) 'blocked)
@@ -2876,6 +2886,8 @@ Flow:
   (with-current-buffer shell-buffer
     (unless (derived-mode-p 'agent-shell-mode)
       (error "Not in a shell"))
+    (when command
+      (agent-shell--user-error-if-failed))
     (when (and command
                (not (eq agent-shell-session-strategy 'new-deferred))
                (not (map-nested-elt (agent-shell--state) '(:session :id))))
@@ -8267,7 +8279,6 @@ Must provide ON-SESSION-INIT (lambda ())."
                :data (list (cons :session-id resume-session-id)))
               (agent-shell--initiate-session-resume-by-id
                :session-id resume-session-id
-               :shell-buffer shell-buffer
                :on-session-init on-session-init))
           ;; Resuming not supported. Start a new session.
           (message "Resuming unsupported by agent. Starting new session.")
@@ -8928,31 +8939,77 @@ history rendered before ERR was signaled stays in the shell."
      :body (agent-shell--make-boxed-message
             :text (concat "Warning: " text)))))
 
-(cl-defun agent-shell--resume-failure-message (&key session-id)
+(cl-defun agent-shell--resume-failure-message (&key session-id reason)
   "Return the message reporting SESSION-ID couldn't be resumed.
 
-Also describes the fallback `agent-shell--initiate-session-list-and-load'
-takes under `agent-shell-session-strategy'.
+REASON, when non-nil, is the agent's error message.  For example:
 
-With `agent-shell-session-strategy' set to `prompt':
+  (agent-shell--resume-failure-message :session-id \"abc\"
+                                       :reason \"Session not found\")
+  ;; => \"Couldn't resume session abc: Session not found\""
+  (if reason
+      (format "Couldn't resume session %s: %s" session-id reason)
+    (format "Couldn't resume session %s" session-id)))
 
-  (agent-shell--resume-failure-message :session-id \"abc\")
-  ;; => \"Couldn't resume session abc. Pick another session to load.\""
-  (format "Couldn't resume session %s. %s"
-          session-id
-          (pcase agent-shell-session-strategy
-            ('latest "Loading the latest session.")
-            ('prompt "Pick another session to load.")
-            ((pred functionp) "Choosing another session.")
-            (_ "Starting a new one."))))
+(defun agent-shell--user-error-if-failed (&optional shell-buffer)
+  "Signal a `user-error' when SHELL-BUFFER's `agent-shell-status' is `failed'.
 
-(cl-defun agent-shell--initiate-session-resume-by-id (&key session-id session-title shell-buffer on-session-init on-failure)
-  "Resume or load session SESSION-ID with SHELL-BUFFER and ON-SESSION-INIT.
+SHELL-BUFFER defaults to the current buffer.  Called before sending to
+or inserting into a shell.  The error carries the shell's `:failure', for
+example:
+
+  Couldn't resume session abc: Session not found.  Try
+  \\[agent-shell-reload], or \\[agent-shell-restart] for a new session"
+  (when-let* ((failure (map-elt (buffer-local-value 'agent-shell--state
+                                                    (or shell-buffer (current-buffer)))
+                                 :failure)))
+    (user-error "%s" (format "%s.  Try M-x agent-shell-reload, \
+or M-x agent-shell-restart for a new session"
+                             failure))))
+
+(cl-defun agent-shell--fail-session-resume (&key session-id reason)
+  "Mark the current shell failed because SESSION-ID couldn't be resumed.
+
+REASON, when non-nil, is the agent's error message.  Shows the failure
+in the shell, shuts down the agent, removes the live prompt (copying
+anything typed at it to the kill ring) and makes the buffer read-only.
+`agent-shell-status' then returns `failed'.
+
+For example, ends the shell with a box reading:
+
+  Couldn't resume session abc: Session not found
+
+  \\[agent-shell-reload] retries.
+  \\[agent-shell-restart] starts a new session."
+  (let ((text (agent-shell--resume-failure-message :session-id session-id
+                                                   :reason reason)))
+    (map-put! (agent-shell--state) :failure text)
+    (agent-shell--update-bootstrapping-fragment
+     :state (agent-shell--state)
+     :block-id "resume_failed"
+     :body (agent-shell--make-boxed-message
+            :text (format "%s
+
+M-x agent-shell-reload retries.
+M-x agent-shell-restart starts a new session." text)))
+    (agent-shell--shutdown)
+    (if-let* ((input (agent-shell--prompt-input)))
+        (progn
+          (kill-new input)
+          (message "%s (unsent input copied to the kill ring)" text))
+      (message "%s" text)))
+  (when (agent-shell--live-input-prompt-p comint-last-prompt)
+    (let ((inhibit-read-only t))
+      (delete-region (car comint-last-prompt) (point-max))))
+  (setq buffer-read-only t))
+
+(cl-defun agent-shell--initiate-session-resume-by-id (&key session-id session-title on-session-init on-failure)
+  "Resume or load session SESSION-ID, then call ON-SESSION-INIT.
 
 SESSION-TITLE is an optional display title for the resumed session.
 
-ON-FAILURE (lambda ()), when non-nil, replaces the default fallback of
-listing sessions to pick one to load."
+ON-FAILURE (lambda ()), when non-nil, replaces the default,
+`agent-shell--fail-session-resume'."
   (agent-shell--update-bootstrapping-fragment
    :state (agent-shell--state)
    :block-id "starting"
@@ -9008,20 +9065,13 @@ listing sessions to pick one to load."
                     :on-session-init (lambda ()
                                        (agent-shell--render-pending-restore (agent-shell--state))
                                        (funcall on-session-init))))
-     :on-failure (lambda (_acp-error _raw-message)
+     :on-failure (lambda (acp-error _raw-message)
                    (map-put! (agent-shell--state) :pending-restore nil)
                    (if on-failure
                        (funcall on-failure)
-                     (let ((text (agent-shell--resume-failure-message :session-id session-id)))
-                       (message "%s" text)
-                       (agent-shell--update-bootstrapping-fragment
-                        :state (agent-shell--state)
-                        :block-id "resume_failed"
-                        :body (agent-shell--make-boxed-message
-                               :text (concat "Warning: " text))))
-                     (agent-shell--initiate-session-list-and-load
-                      :shell-buffer shell-buffer
-                      :on-session-init on-session-init))))))
+                     (agent-shell--fail-session-resume
+                      :session-id session-id
+                      :reason (map-elt acp-error 'message)))))))
 
 (cl-defun agent-shell--initiate-session-fork-by-id (&key session-id shell-buffer on-session-init)
   "Fork session SESSION-ID with SHELL-BUFFER and ON-SESSION-INIT."
@@ -9064,10 +9114,9 @@ listing sessions to pick one to load."
                             (agent-shell--use-session-load-p (agent-shell--state)))
                        (agent-shell--initiate-session-resume-by-id
                         :session-id new-session-id
-                        :shell-buffer shell-buffer
                         :on-session-init on-session-init
                         ;; The fork itself succeeded, so stay on it rather
-                        ;; than falling back to picking another session.
+                        ;; than failing the shell.
                         :on-failure (lambda ()
                                       (let ((text "Couldn't restore forked session history."))
                                         (message "%s" text)
@@ -11138,6 +11187,7 @@ Returns an alist with insertion details or nil otherwise:
     (user-error "No text provided to insert"))
   (let* ((shell-buffer (or shell-buffer
                            (agent-shell--shell-buffer :no-create t))))
+    (agent-shell--user-error-if-failed shell-buffer)
     (if (with-current-buffer shell-buffer
           (or (map-nested-elt agent-shell--state '(:session :id))
               (eq agent-shell-session-strategy 'new-deferred)
