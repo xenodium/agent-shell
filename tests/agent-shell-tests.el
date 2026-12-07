@@ -3670,6 +3670,37 @@ driven by a single helper on both paths."
             (should-not agent-shell--transcript-file)))
       (delete-directory dir t))))
 
+(ert-deftest agent-shell--fork-transcript-test ()
+  "Test a forked shell's transcript starts as a copy of its source's."
+  (let ((dir (make-temp-file "transcripts" t)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((source (expand-file-name "2026-12-07-18-13-02.md" dir))
+                (fork (expand-file-name "2026-12-07-19-21-45.md" dir)))
+            (with-temp-file source
+              (insert (agent-shell--make-transcript-frontmatter
+                       (list (cons "session_id" "abc")))
+                      "# Agent Shell Transcript\n\n## User\n\nhello\n"))
+            (setq-local agent-shell--state
+                        (list (cons :session (list (cons :id "def")))))
+            (setq-local agent-shell--transcript-file fork)
+            (cl-letf (((symbol-function 'agent-shell-cwd) (lambda () dir)))
+              (agent-shell--fork-transcript "missing")
+              (should-not (file-exists-p fork))
+              (agent-shell--fork-transcript "abc"))
+            (with-temp-buffer
+              (insert-file-contents fork)
+              (let ((text (buffer-string)))
+                (should (string-match-p "\nsession_id: \"def\"\n" text))
+                (should (string-match-p "\nforked_from: \"abc\"\n" text))
+                (should-not (string-match-p "session_id: \"abc\"" text))
+                (should (string-suffix-p
+                         "---\n\n# Agent Shell Transcript\n\n## User\n\nhello\n"
+                         text))))
+            ;; The history load then finds the copy.
+            (should (equal (agent-shell--find-session-transcript "def" dir) fork))))
+      (delete-directory dir t))))
+
 (ert-deftest agent-shell--append-transcript-recreates-deleted-dir-test ()
   "Recreate the transcript when its directory is deleted mid-session."
   (let* ((root (make-temp-file "agent-shell-transcript" t))
@@ -4941,7 +4972,8 @@ A failed load stays on the fork."
             (agent-shell-session-restore-verbosity (map-elt case :verbosity))
             (methods '())
             (session-init-called nil)
-            (list-and-load-called nil))
+            (list-and-load-called nil)
+            (forked-transcript nil))
         (setq-local agent-shell--state
                     (list (cons :buffer (current-buffer))
                           (cons :client 'test-client)
@@ -4955,6 +4987,8 @@ A failed load stays on the fork."
                   ((symbol-function 'agent-shell--emit-event) #'ignore)
                   ((symbol-function 'agent-shell--set-session-from-response) #'ignore)
                   ((symbol-function 'agent-shell--render-pending-restore) #'ignore)
+                  ((symbol-function 'agent-shell--fork-transcript)
+                   (lambda (session-id) (setq forked-transcript session-id)))
                   ((symbol-function 'agent-shell-cwd) (lambda () "/tmp"))
                   ((symbol-function 'agent-shell--mcp-servers) (lambda () []))
                   ((symbol-function 'agent-shell--finalize-session-init)
@@ -4978,6 +5012,7 @@ A failed load stays on the fork."
              :on-session-init (lambda () (setq session-init-called t))))
           (should (equal (nreverse methods) (map-elt case :methods)))
           (should session-init-called)
+          (should (equal forked-transcript "parent-id"))
           (should-not list-and-load-called))))))
 
 (ert-deftest agent-shell--initiate-session-list-and-load-failure-test ()

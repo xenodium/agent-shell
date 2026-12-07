@@ -9146,6 +9146,7 @@ the shell (see `agent-shell--fail-shell')."
                    (agent-shell--set-session-from-response
                     :acp-response acp-fork-response
                     :acp-session-id new-session-id)
+                   (agent-shell--fork-transcript session-id)
                    (agent-shell--update-bootstrapping-fragment
                     :state (agent-shell--state)
                     :block-id "forked_session"
@@ -12506,6 +12507,24 @@ returns:
                       (map-filter (lambda (_key value) value) fields))
            "\n")))
 
+(defun agent-shell--transcript-frontmatter-fields ()
+  "Return the shell's transcript frontmatter fields, started now.
+
+For example:
+
+  ((\"agent\" . \"Claude\")
+   (\"started\" . (26951 3205 123456 0))
+   (\"working_directory\" . \"/path/to/project/\")
+   (\"session_id\" . \"4526d669-3d57-4e2c-a739-9dc0b82f1775\")
+   (\"model\" . \"default\"))"
+  (list (cons "agent" (or (map-nested-elt agent-shell--state '(:agent-config :mode-line-name))
+                          (map-nested-elt agent-shell--state '(:agent-config :buffer-name))
+                          "Unknown Agent"))
+        (cons "started" (current-time))
+        (cons "working_directory" (agent-shell-cwd))
+        (cons "session_id" (map-nested-elt agent-shell--state '(:session :id)))
+        (cons "model" (map-nested-elt agent-shell--state '(:session :model-id)))))
+
 (defun agent-shell--ensure-transcript-file ()
   "Return the transcript file path, creating it with header if needed.
 
@@ -12524,13 +12543,7 @@ disable the transcript for this shell and return nil."
             (make-directory dir t)
             (write-region
              (concat (agent-shell--make-transcript-frontmatter
-                      (list (cons "agent" (or (map-nested-elt agent-shell--state '(:agent-config :mode-line-name))
-                                              (map-nested-elt agent-shell--state '(:agent-config :buffer-name))
-                                              "Unknown Agent"))
-                            (cons "started" (current-time))
-                            (cons "working_directory" (agent-shell-cwd))
-                            (cons "session_id" (map-nested-elt agent-shell--state '(:session :id)))
-                            (cons "model" (map-nested-elt agent-shell--state '(:session :model-id)))))
+                      (agent-shell--transcript-frontmatter-fields))
                      "# Agent Shell Transcript
 
 ")
@@ -12597,6 +12610,49 @@ when that file's frontmatter has the session's id."
                          session-id
                          (file-name-directory agent-shell--transcript-file))))
     (setq-local agent-shell--transcript-file existing)))
+
+(defun agent-shell--fork-transcript (session-id)
+  "Start the shell's transcript as a copy of forked SESSION-ID's, if any.
+
+Called once a session is forked, so its transcript carries the
+conversation so far and the fork's turns append after it.  The copy's
+frontmatter is the fork's own, plus a `forked_from' field naming
+SESSION-ID.  Leaves the transcript alone when it already exists,
+transcripts are disabled, or SESSION-ID has no transcript.
+
+For example, forking session \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"
+into a shell whose transcript would be
+
+  project/.agent-shell/transcripts/2026-12-07-19-21-45.md
+
+writes that file with
+
+  ---
+  agent: \"Claude\"
+  started: 2026-12-07T19:21:45+00:00
+  working_directory: \"/path/to/project/\"
+  session_id: \"9b1f0a3e-5c2d-4e8f-a1b2-c3d4e5f60718\"
+  model: \"default\"
+  forked_from: \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"
+  ---
+
+followed by the body of SESSION-ID's transcript."
+  (when-let* ((file agent-shell--transcript-file)
+              ((not (file-exists-p file)))
+              (source (agent-shell--find-session-transcript
+                       session-id (file-name-directory file))))
+    (let ((frontmatter (agent-shell--make-transcript-frontmatter
+                        (append (agent-shell--transcript-frontmatter-fields)
+                                (list (cons "forked_from" session-id))))))
+      (with-demoted-errors "Couldn't copy forked transcript: %S"
+        (with-temp-buffer
+          (insert-file-contents source)
+          (search-forward "\n---\n")
+          (skip-chars-forward "\n")
+          (delete-region (point-min) (point))
+          (insert frontmatter)
+          (write-region nil nil file nil 'no-message))
+        (message "Created %s" (agent-shell--shorten-paths file t))))))
 
 (defun agent-shell--indent-markdown-headers (text)
   "Indent markdown headers in TEXT by 2 levels for transcript hierarchy.
