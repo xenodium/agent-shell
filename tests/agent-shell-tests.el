@@ -1052,6 +1052,39 @@ block -- covering the dispatch path, not just the helper in isolation."
         (should-not (map-elt state :stream-render-pending))
         (should-not (map-elt state :stream-render-timer))))))
 
+(ert-deftest agent-shell--render-pending-restore-skips-transcript-test ()
+  "Replayed history isn't written to the transcript."
+  (with-temp-buffer
+    (comint-mode)
+    (setq-local agent-shell--transcript-file "/tmp/transcript.md")
+    (let ((agent-shell--stream-render-interval nil)
+          (agent-shell-persistent-prompt-enabled nil)
+          (state (agent-shell--make-state
+                  :buffer (current-buffer)
+                  :agent-config '((:shell-prompt . "Agent> "))))
+          (transcript-paths nil))
+      (map-put! state :pending-restore (agent-shell--make-pending-restore))
+      (dolist (entry '(("user_message_chunk" . "first prompt")
+                       ("agent_message_chunk" . "first answer")))
+        (agent-shell--append-restore-notification
+         state (agent-shell-tests--make-session-update (car entry) (cdr entry))))
+      (cl-letf (((symbol-function 'agent-shell--create-bootstrapping-placeholders) #'ignore)
+                ((symbol-function 'agent-shell--append-transcript)
+                 (lambda (&rest args) (push (plist-get args :file-path) transcript-paths)))
+                ((symbol-function 'agent-shell--emit-event) #'ignore)
+                ((symbol-function 'agent-shell--render-deferred-markup) #'ignore)
+                ((symbol-function 'agent-shell--reset-undo-history) #'ignore)
+                ((symbol-function 'shell-maker-insert-end-of-prompt-marker) #'ignore)
+                ((symbol-function 'agent-shell--effective-restore-verbosity) (lambda (_) 'full))
+                ((symbol-function 'agent-shell-viewport--buffer) (lambda (&rest _) nil))
+                ((symbol-function 'derived-mode-p) (lambda (&rest _) t))
+                ((symbol-function 'agent-shell-ui-update-text) #'ignore)
+                ((symbol-function 'agent-shell-ui-update-fragment) #'ignore))
+        (agent-shell--render-pending-restore state)
+        (should transcript-paths)
+        (should-not (seq-some #'identity transcript-paths))
+        (should (equal agent-shell--transcript-file "/tmp/transcript.md"))))))
+
 (ert-deftest agent-shell--render-pending-restore-keeps-skipped-turn-state-test ()
   "Commands sent in a turn left out of the replay still reach STATE."
   (dolist (verbosity '(last first-last))

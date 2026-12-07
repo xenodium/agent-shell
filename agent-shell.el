@@ -8807,8 +8807,9 @@ Turns `last' and `first-last' leave out still apply their session
 state (commands, mode, config options, usage and title).
 
 Notifications are dispatched through `agent-shell--on-notification'
-so they render as they would during a live turn.  Clears the
-pending-restore state once replay completes."
+so they render as they would during a live turn, but aren't written
+to the transcript.  Clears the pending-restore state once replay
+completes."
   (when-let* ((prompt-turns (agent-shell--pop-pending-restore state)))
     (condition-case-unless-debug err
         (progn
@@ -8828,7 +8829,10 @@ pending-restore state once replay completes."
             (unwind-protect
                 ;; A replay renders history the user never typed, so keep all of
                 ;; it out of undo history (see `agent-shell--reset-undo-history').
+                ;; It's already in the session's transcript too, so don't
+                ;; write it again, stamped with the time of the replay.
                 (let ((buffer-undo-list t)
+                      (agent-shell--transcript-file nil)
                       (shell-maker-inhibit-auto-scroll t)
                       (prompt-start (and comint-last-prompt
                                          (marker-position (car comint-last-prompt))
