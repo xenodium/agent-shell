@@ -126,6 +126,9 @@ Used means resumed into the shell, or prompted from it."
                   :mode-line-name "Test"))
          (agent-shell-agent-configs (list config))
          (started nil)
+         (started-buffers nil)
+         (displayed nil)
+         (agent-shell-prefer-viewport-interaction nil)
          (warnings nil)
          (prompt nil))
     (with-temp-file agent-shell--saved-sessions-file
@@ -160,11 +163,17 @@ Used means resumed into the shell, or prompted from it."
                   ((symbol-function 'agent-shell-buffers)
                    (lambda () (list open resuming)))
                   ((symbol-function 'agent-shell--start)
-                   (lambda (&rest args) (push args started)))
+                   (lambda (&rest args)
+                     (push args started)
+                     (car (push (generate-new-buffer (plist-get args :session-id))
+                                started-buffers))))
+                  ((symbol-function 'agent-shell--display-buffer)
+                   (lambda (buffer) (push buffer displayed)))
                   ((symbol-function 'display-warning)
                    (lambda (_type message &rest _) (push message warnings))))
           (agent-shell-restore-all-sessions)
           (should (equal prompt "Restore 4 sessions?"))
+          (should (equal displayed (last started-buffers)))
           (should (equal (nreverse started)
                          `((:config ,config :session-id "free" :cwd ,cwd
                                     :buffer-name "Free @ proj"
@@ -175,11 +184,32 @@ Used means resumed into the shell, or prompted from it."
           (should (equal (nreverse warnings)
                          '("unknown: no such agent config, skipping restoration"
                            "test: /no/such/dir/ no longer exists, skipping restoration")))
+          (should (equal (seq-take (seq-remove (lambda (buffer)
+                                                 (get-buffer-window buffer))
+                                               (buffer-list))
+                                   2)
+                         (reverse started-buffers)))
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
-      (seq-do #'kill-buffer (list taken open resuming))
+      (seq-do #'kill-buffer (append (list taken open resuming) started-buffers))
       (delete-directory cwd)
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell--raise-buffers-test ()
+  "Test raising buffers puts them on top, in order, leaving windows as they were."
+  (let ((first (generate-new-buffer "first"))
+        (second (generate-new-buffer "second"))
+        (shown (window-buffer)))
+    (unwind-protect
+        (progn
+          (agent-shell--raise-buffers (list first second))
+          (should (eq (window-buffer) shown))
+          (should (equal (seq-take (seq-remove (lambda (buffer)
+                                                 (get-buffer-window buffer))
+                                               (buffer-list))
+                                   2)
+                         (list first second))))
+      (seq-do #'kill-buffer (list first second)))))
 
 (ert-deftest agent-shell-restore-all-sessions-declined-test ()
   "Test declining keeps the saved sessions."

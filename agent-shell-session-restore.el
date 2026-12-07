@@ -32,12 +32,15 @@
 (require 'map)
 (require 'seq)
 
+(declare-function agent-shell--display-buffer "agent-shell")
 (declare-function agent-shell--resolve-config-designator "agent-shell")
 (declare-function agent-shell--start "agent-shell")
 (declare-function agent-shell-buffers "agent-shell")
 (declare-function agent-shell-cwd "agent-shell-project")
+(declare-function agent-shell-viewport--show-buffer "agent-shell-viewport")
 
 (defvar agent-shell--state)
+(defvar agent-shell-prefer-viewport-interaction)
 
 (defvar agent-shell--saved-sessions-file
   (locate-user-emacs-file "agent-shell/sessions.eld")
@@ -131,6 +134,23 @@ buffer for a SESSION with that `:session-id'."
                               (map-elt state :resume-session-id)))))
             (agent-shell-buffers)))
 
+(defun agent-shell--raise-buffers (buffers)
+  "Move BUFFERS to the top of the buffer list, first one on top.
+
+Windows are left as they were, so a buffer they show stays above
+BUFFERS.  For example, raising shells A and B while visiting foo.el
+gives a buffer list starting:
+
+  (#<buffer foo.el> #<buffer A> #<buffer B> ...)"
+  (save-window-excursion
+    (set-window-dedicated-p nil nil)
+    (seq-do (lambda (buffer)
+              (set-window-buffer nil buffer)
+              ;; Records the window's buffer as the most recently
+              ;; selected, as `switch-to-buffer' does.
+              (select-window (selected-window)))
+            (reverse buffers))))
+
 ;;;###autoload
 (defun agent-shell-restore-all-sessions ()
   "Restore the sessions of shells open when Emacs last exited.
@@ -140,7 +160,9 @@ Asks first, for example:
   Restore 3 sessions? (y or n)
 
 Each shell starts in the background, in its original directory and
-under its original buffer name (unless that name is taken).
+under its original buffer name (unless that name is taken).  The first
+one, the most recently used when Emacs exited, is displayed, and all of
+them move to the top of the buffer list, in their original order.
 `agent-shell-session-restore-verbosity' decides how much of each
 conversation is shown.
 
@@ -155,7 +177,7 @@ restored."
     (when (y-or-n-p (format "Restore %d session%s?"
                             (seq-length sessions)
                             (if (= (seq-length sessions) 1) "" "s")))
-      (let ((restored 0))
+      (let ((restored nil))
         (seq-doseq (session sessions)
           (let ((config (agent-shell--resolve-config-designator
                          (map-elt session :identifier))))
@@ -171,23 +193,28 @@ restored."
                                        (map-elt session :cwd))))
              (t
               (condition-case err
-                  (progn
-                    (agent-shell--start
-                     :config config
-                     :session-id (map-elt session :session-id)
-                     :cwd (map-elt session :cwd)
-                     :buffer-name (unless (get-buffer (map-elt session :buffer-name))
-                                    (map-elt session :buffer-name))
-                     :new-session t
-                     :no-focus t)
-                    (setq restored (1+ restored)))
+                  (push (agent-shell--start
+                         :config config
+                         :session-id (map-elt session :session-id)
+                         :cwd (map-elt session :cwd)
+                         :buffer-name (unless (get-buffer (map-elt session :buffer-name))
+                                        (map-elt session :buffer-name))
+                         :new-session t
+                         :no-focus t)
+                        restored)
                 (error
                  (display-warning 'agent-shell
                                   (format "%s: %s, skipping restoration"
                                           (map-elt session :identifier)
                                           (error-message-string err)))))))))
+        (setq restored (nreverse restored))
+        (when restored
+          (if agent-shell-prefer-viewport-interaction
+              (agent-shell-viewport--show-buffer :shell-buffer (car restored))
+            (agent-shell--display-buffer (car restored))))
+        (agent-shell--raise-buffers restored)
         (delete-file agent-shell--saved-sessions-file)
-        (message "Restored %d of %d session%s" restored (seq-length sessions)
+        (message "Restored %d of %d session%s" (seq-length restored) (seq-length sessions)
                  (if (= (seq-length sessions) 1) "" "s"))))))
 
 (provide 'agent-shell-session-restore)
