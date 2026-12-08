@@ -1696,7 +1696,7 @@ If you're able to determine the agent is missing a feature (or a bug is present)
 - [[https://github.com/google-gemini/gemini-cli][Gemini CLI]].
 - [[https://block.github.io/goose/docs/getting-started/installation][Goose]].
 - [[https://github.com/QwenLM/qwen-code][Qwen Code]].
-- [[https://commandcode.ai][Command Code]].
+- [[https://github.com/CommandCodeAI/command-code][Command Code]].
 
 *** =agent-shell= issues or feature requests
 
