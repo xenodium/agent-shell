@@ -56,7 +56,8 @@ Used means resumed into the shell, or prompted from it."
                          `((:identifier . test)
                            (:session-id . "loadable")
                            (:cwd . "/tmp/")
-                           (:buffer-name . ,(buffer-name loadable)))))
+                           (:buffer-name . ,(buffer-name loadable))
+                           (:fixed-name . nil))))
           (should (equal (map-elt (agent-shell--restorable-session resumable)
                                   :session-id)
                          "resumable"))
@@ -89,7 +90,8 @@ Used means resumed into the shell, or prompted from it."
                          `(((:identifier . test)
                             (:session-id . "restorable")
                             (:cwd . "/tmp/")
-                            (:buffer-name . ,(buffer-name restorable))))))
+                            (:buffer-name . ,(buffer-name restorable))
+                            (:fixed-name . nil)))))
           (setq shells (list unsupported))
           (agent-shell--save-sessions)
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
@@ -177,9 +179,11 @@ Used means resumed into the shell, or prompted from it."
           (should (equal (nreverse started)
                          `((:config ,config :session-id "free" :cwd ,cwd
                                     :buffer-name "Free @ proj"
+                                    :fixed-buffer-name nil
                                     :new-session t :no-focus t)
                            (:config ,config :session-id "taken" :cwd ,cwd
                                     :buffer-name nil
+                                    :fixed-buffer-name nil
                                     :new-session t :no-focus t))))
           (should (equal (nreverse warnings)
                          '("unknown: no such agent config, skipping restoration"
@@ -194,6 +198,103 @@ Used means resumed into the shell, or prompted from it."
       (delete-directory cwd)
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell--restorable-session-fixed-name-test ()
+  "Test a shell with a fixed name saves it as fixed."
+  (let ((shell (agent-shell-session-restore-tests--make-shell
+                :session-id "fixed" :supports-session-load t :request-count 1)))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq-local agent-shell-buffer-name-format 'fixed))
+          (should (map-elt (agent-shell--restorable-session shell) :fixed-name)))
+      (kill-buffer shell))))
+
+(ert-deftest agent-shell--restorable-session-base-name-test ()
+  "Test generated names save their base, so the title is generated again.
+Names from symbol formats, and fixed ones, save as they are."
+  (dolist (case '((agent-shell-buffer-name-with-title "Test @ proj<2>")
+                  (default "Test @ proj: Fix flaky tests")
+                  (fixed "Test @ proj: Fix flaky tests")))
+    (let ((shell (agent-shell-session-restore-tests--make-shell
+                  :session-id "titled" :supports-session-load t :request-count 1)))
+      (unwind-protect
+          (with-current-buffer shell
+            (rename-buffer "Test @ proj: Fix flaky tests")
+            (map-put! agent-shell--state :base-buffer-name "Test @ proj<2>")
+            (setq-local agent-shell-buffer-name-format (nth 0 case))
+            (should (equal (map-elt (agent-shell--restorable-session shell)
+                                    :buffer-name)
+                           (nth 1 case))))
+        (kill-buffer shell)))))
+
+(ert-deftest agent-shell-restore-all-sessions-fixed-name-test ()
+  "Test only a fixed name restored as saved stays fixed."
+  (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (config (agent-shell-make-agent-config :identifier 'test :buffer-name "Test"))
+         (agent-shell-agent-configs (list config))
+         (cwd (file-name-as-directory (make-temp-file "cwd" t)))
+         (taken (generate-new-buffer "Taken @ proj"))
+         (started nil)
+         (started-buffers nil))
+    (with-temp-file agent-shell--saved-sessions-file
+      (prin1 `(((:identifier . test) (:session-id . "free") (:cwd . ,cwd)
+                (:buffer-name . "Free @ proj") (:fixed-name . t))
+               ((:identifier . test) (:session-id . "taken") (:cwd . ,cwd)
+                (:buffer-name . ,(buffer-name taken)) (:fixed-name . t)))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t))
+                  ((symbol-function 'agent-shell-buffers) (lambda () nil))
+                  ((symbol-function 'agent-shell--start)
+                   (lambda (&rest args)
+                     (push args started)
+                     (car (push (generate-new-buffer (plist-get args :session-id))
+                                started-buffers))))
+                  ((symbol-function 'agent-shell--display-buffer) #'ignore))
+          (agent-shell-restore-all-sessions)
+          (should (equal (mapcar (lambda (args)
+                                   (plist-get args :fixed-buffer-name))
+                                 (nreverse started))
+                         '(t nil))))
+      (seq-do #'kill-buffer (cons taken started-buffers))
+      (delete-directory cwd)
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell-restore-all-sessions-upgrades-default-names-test ()
+  "Test restoring names saved with the `default' prefix names them as titled.
+Fixed names are restored as saved, and so is everything under other formats."
+  (dolist (case '((agent-shell-buffer-name-with-title nil "Test @ proj<2>")
+                  (agent-shell-buffer-name-with-title t "Test Agent @ proj<2>")
+                  (default nil "Test Agent @ proj<2>")))
+    (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+           (agent-shell-buffer-name-format (nth 0 case))
+           (config (agent-shell-make-agent-config :identifier 'test :buffer-name "Test"))
+           (agent-shell-agent-configs (list config))
+           (cwd (file-name-as-directory (make-temp-file "cwd" t)))
+           (started nil)
+           (started-buffers nil))
+      (with-temp-file agent-shell--saved-sessions-file
+        (prin1 `(((:identifier . test) (:session-id . "old") (:cwd . ,cwd)
+                  (:buffer-name . "Test Agent @ proj<2>")
+                  (:fixed-name . ,(nth 1 case))))
+               (current-buffer)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) t))
+                    ((symbol-function 'agent-shell-buffers) (lambda () nil))
+                    ((symbol-function 'agent-shell--start)
+                     (lambda (&rest args)
+                       (push args started)
+                       (car (push (generate-new-buffer (plist-get args :session-id))
+                                  started-buffers))))
+                    ((symbol-function 'agent-shell--display-buffer) #'ignore))
+            (agent-shell-restore-all-sessions)
+            (should (equal (plist-get (car started) :buffer-name) (nth 2 case))))
+        (seq-do #'kill-buffer started-buffers)
+        (delete-directory cwd)
+        (when (file-exists-p agent-shell--saved-sessions-file)
+          (delete-file agent-shell--saved-sessions-file))))))
 
 (ert-deftest agent-shell--raise-buffers-test ()
   "Test raising buffers puts them on top, in order, leaving windows as they were."
@@ -363,7 +464,7 @@ A prefix argument skips the offer."
                                            :cwd "/tmp/"
                                            :buffer-name "Restored @ proj"))
                      "Restored @ proj"))
-      (should (string-prefix-p "Test Agent @ "
+      (should (string-prefix-p "Test @ "
                                (catch 'started
                                  (agent-shell--start :config config
                                                      :cwd "/tmp/")))))))

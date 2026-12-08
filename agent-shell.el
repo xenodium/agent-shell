@@ -66,6 +66,7 @@
 (require 'agent-shell-anthropic)
 (require 'agent-shell-auggie)
 (require 'agent-shell-block-motion)
+(require 'agent-shell-buffer-name)
 (require 'agent-shell-chat-mode)
 (require 'agent-shell-codebuddy)
 (require 'agent-shell-cline)
@@ -782,14 +783,36 @@ on the system is used."
   :type '(repeat (alist :key-type symbol :value-type sexp))
   :group 'agent-shell)
 
-(defcustom agent-shell-buffer-name-format 'default
+(defcustom agent-shell-buffer-name-format #'agent-shell-buffer-name-with-title
   "Format to use when generating agent shell buffer names.
 
 Each element can be:
-- Default: For example \\='Claude Agent @ My Project\\='
+- With session title (the default): For example
+  \\='Claude @ My Project: Fix flaky tests\\=' (see
+  `agent-shell-buffer-name-with-title')
+- Agent @ project: For example \\='Claude Agent @ My Project\\='
 - Kebab case: For example \\='claude-agent @ my-project\\='
-- A function: Called with agent name and project name."
-  :type '(choice (const :tag "Default" default)
+- A function: Called with agent name and project name.  It runs again
+  with the shell buffer current whenever the session title or status
+  changes, renaming the shell, so it may include
+  `agent-shell-session-title' and `agent-shell-status'.  At creation it
+  runs in a temporary buffer, before the shell exists.
+
+For example, to name shells after their project, status and title:
+
+  (setq agent-shell-buffer-name-format
+        (lambda (_agent-name project-name)
+          (if (derived-mode-p \\='agent-shell-mode)
+              (string-trim
+               (format \"%s [%s] %s\" project-name
+                       (agent-shell-status)
+                       (or (agent-shell-session-title) \"\")))
+            project-name)))
+
+A shell renamed by other means (for example, `rename-buffer') sets
+this to `fixed' buffer-locally, so its name sticks."
+  :type '(choice (const :tag "With session title" agent-shell-buffer-name-with-title)
+                 (const :tag "Agent @ project" default)
                  (const :tag "Kebab case" kebab-case)
                  (function :tag "Custom format"))
   :group 'agent-shell)
@@ -1445,6 +1468,8 @@ through to `acp-make-client')."
         (cons :supports-steering nil)
         (cons :resume-session-id nil)
         (cons :failure nil)
+        (cons :status nil)
+        (cons :base-buffer-name nil)
         (cons :fork-session-id nil)
         (cons :pending-restore nil)
         (cons :prompt-capabilities nil)
@@ -1804,7 +1829,13 @@ Works from both shell and viewport buffers."
                             (derived-mode-p 'agent-shell-viewport-edit-mode)))
          (shell-buffer (or (agent-shell--current-shell)
                            (user-error "Not in a shell or viewport buffer")))
-         (shell-buffer-name (buffer-name shell-buffer))
+         (fixed-name (eq (buffer-local-value 'agent-shell-buffer-name-format shell-buffer)
+                         'fixed))
+         ;; Generated names come back from their base, fixed ones as they are.
+         (shell-buffer-name (or (unless fixed-name
+                                  (map-elt (buffer-local-value 'agent-shell--state shell-buffer)
+                                           :base-buffer-name))
+                                (buffer-name shell-buffer)))
          (strategy (if (eq (buffer-local-value 'agent-shell-session-strategy shell-buffer)
                            'new-deferred)
                        'new-deferred
@@ -1837,9 +1868,10 @@ Works from both shell and viewport buffers."
                               :launch-cookie launch-cookie
                               :session-strategy strategy
                               :session-id session-id
+                              :buffer-name shell-buffer-name
+                              :fixed-buffer-name fixed-name
                               :new-session t
                               :no-focus t)))
-      (shell-maker-set-buffer-name new-shell-buffer shell-buffer-name)
       (when pending-directory-cleanup
         (with-current-buffer new-shell-buffer
           (setq-local agent-shell--pending-directory-cleanup
@@ -2143,7 +2175,7 @@ Each candidate shows the agent icon, buffer name, status, and
 session title in aligned columns.
 
 The agent-name prefix each buffer name carries (for example
-\"Claude Agent @ \") is stripped from the displayed names to reduce
+\"Claude @ \") is stripped from the displayed names to reduce
 clutter when every candidate belongs to the same agent type, or
 when FORCE-SHORT-NAMES is non-nil (which strips each candidate's own prefix
 regardless of whether the candidates share an agent type).
@@ -2162,7 +2194,12 @@ buffers are available or nothing was selected."
                                            (agent-shell--config-icon
                                             :config (map-elt agent-shell--state
                                                              :agent-config))))
-                             (cons :name (buffer-name buffer))
+                             ;; Titled names list their base; the title has
+                             ;; its own column.
+                             (cons :name (or (when (eq agent-shell-buffer-name-format
+                                                       'agent-shell-buffer-name-with-title)
+                                               (map-elt agent-shell--state :base-buffer-name))
+                                             (buffer-name buffer)))
                              (cons :agent-identifier
                                    (map-nested-elt agent-shell--state
                                                    '(:agent-config :identifier)))
@@ -2174,19 +2211,14 @@ buffers are available or nothing was selected."
                                     (map-nested-elt agent-shell--state
                                                     '(:agent-config :buffer-name))))
                              (cons :status (symbol-name (agent-shell-status)))
-                             (cons :title (let ((title (string-trim
-                                                        (car (split-string
-                                                              (or (map-nested-elt agent-shell--state
-                                                                                  '(:session :title))
-                                                                  "")
-                                                              "\n")))))
-                                            (if (> (length title) 50)
-                                                (concat (substring title 0 47) "...")
-                                              title))))))
+                             (cons :title (or (agent-shell--short-session-title
+                                               (map-nested-elt agent-shell--state
+                                                               '(:session :title)))
+                                              "")))))
                    (or buffers
                        (agent-shell-buffers)
                        (user-error "No agent-shell buffers"))))
-         ;; Strip each candidate's agent-name prefix (e.g. "Claude Agent @ ")
+         ;; Strip each candidate's agent-name prefix (e.g. "Claude @ ")
          ;; from the displayed buffer name when SHORTENED is requested or every
          ;; candidate is the same agent type, so only the distinguishing part
          ;; remains.
@@ -2293,6 +2325,22 @@ Example:
    :shell-buffer (agent-shell-shell-buffer :no-error t :no-create t))"
   (with-current-buffer (or shell-buffer (current-buffer))
     (map-nested-elt agent-shell--state '(:session :id))))
+
+(cl-defun agent-shell-session-title (&key shell-buffer)
+  "Return the session title, or nil when the agent hasn't provided one.
+
+When SHELL-BUFFER is non-nil, read that buffer instead of the current one.
+
+A stable public API for packages that integrate with `agent-shell'
+programmatically.  Resolve a shell buffer from a viewport (or the
+surrounding project) with `agent-shell-shell-buffer'.  Subscribe to
+`session-title-changed' (see `agent-shell-subscribe-to') to follow it.
+
+Example:
+  (agent-shell-session-title)
+    => \"Fix flaky viewport tests\""
+  (with-current-buffer (or shell-buffer (current-buffer))
+    (map-nested-elt agent-shell--state '(:session :title))))
 
 (cl-defun agent-shell-last-activity-time (&key shell-buffer)
   "Return the time of the latest shell activity, or nil if none yet.
@@ -2681,6 +2729,22 @@ Returns one of:
       (if (shell-maker-busy)
           'busy
         'ready)))))
+
+(defun agent-shell--sync-status ()
+  "Emit `status-changed' if `agent-shell-status' moved since last emitted.
+
+Runs on heartbeat ticks (see `agent-shell--make-heartbeat-handler'),
+which cover turns starting and permission requests blocking or
+unblocking them, and on `shell-maker-finish-output-hook', which covers
+turns ending.
+
+For example, submitting a prompt emits `status-changed' with :status
+`busy', and the turn ending emits it again with `ready'."
+  (when-let* ((status (ignore-errors (agent-shell-status)))
+              ((not (eq status (map-elt (agent-shell--state) :status)))))
+    (map-put! (agent-shell--state) :status status)
+    (agent-shell--emit-event :event 'status-changed
+                             :data (list (cons :status status)))))
 
 (cl-defun agent-shell-steering-supported-p (&key shell-buffer)
   "Return non-nil when the agent accepts a prompt steered into a running turn.
@@ -5374,30 +5438,48 @@ so LABEL is used verbatim (see the BOXED argument of
 
 (defun agent-shell--buffer-name-prefix (agent-name)
   "Return the prefix a buffer name for AGENT-NAME places before the project.
-Returns nil when `agent-shell-buffer-name-format' is a custom
-function, whose output cannot be decomposed into a prefix and a
-project name.
+Returns nil when `agent-shell-buffer-name-format' is `fixed' or a
+custom function, whose output cannot be decomposed into a prefix and a
+project name.  For `agent-shell-buffer-name-with-title', the prefix is
+that of the shell's base name.
 
 For example, with the default format:
 
-  (agent-shell--buffer-name-prefix \"Claude\") => \"Claude Agent @ \""
+  (agent-shell--buffer-name-prefix \"Claude\") => \"Claude @ \""
   (pcase agent-shell-buffer-name-format
     ('kebab-case
      (format "%s-agent @ "
              (downcase (replace-regexp-in-string " " "-" agent-name))))
     ('default
-     (format "%s Agent @ " agent-name))))
+     (format "%s Agent @ " agent-name))
+    ('agent-shell-buffer-name-with-title
+     (format "%s @ " agent-name))))
 
-(defun agent-shell--format-buffer-name (agent-name project-name)
-  "Format `agent-shell' buffer name using AGENT-NAME and PROJECT-NAME.
+(defun agent-shell--format-buffer-name (agent-name project-name &optional shell-buffer)
+  "Return the buffer name for AGENT-NAME's shell in PROJECT-NAME.
 
-For example, with the default format:
+A custom `agent-shell-buffer-name-format' function runs with
+SHELL-BUFFER current, so it can read the shell's title and status.
+Without SHELL-BUFFER (the shell doesn't exist yet), it runs in a
+temporary buffer, so it can't read another shell's.
+
+For example, with the `default' format:
 
   (agent-shell--format-buffer-name \"Claude\" \"agent-shell\")
     => \"Claude Agent @ agent-shell\""
-  (if (functionp agent-shell-buffer-name-format)
-      (funcall agent-shell-buffer-name-format agent-name project-name)
-    (concat (agent-shell--buffer-name-prefix agent-name) project-name)))
+  (cond
+   ;; A new shell has no name to keep yet.
+   ((eq agent-shell-buffer-name-format 'fixed)
+    (let ((agent-shell-buffer-name-format 'default))
+      (agent-shell--format-buffer-name agent-name project-name)))
+   ((not (functionp agent-shell-buffer-name-format))
+    (concat (agent-shell--buffer-name-prefix agent-name) project-name))
+   (shell-buffer
+    (with-current-buffer shell-buffer
+      (funcall agent-shell-buffer-name-format agent-name project-name)))
+   (t
+    (with-temp-buffer
+      (funcall agent-shell-buffer-name-format agent-name project-name)))))
 
 (cl-defun agent-shell--apply (&key function alist)
   "Apply keyword ALIST to FUNCTION.
@@ -5446,7 +5528,7 @@ own banner, passing along their shell-maker config."
                                    (message "Thank you!")))
    "✨ (or ask your employer to).\n\n"))
 
-(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name (launch-cookie nil launch-cookie-p))
+(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name fixed-buffer-name (launch-cookie nil launch-cookie-p))
   "Programmatically start shell with CONFIG.
 
 See `agent-shell-make-agent-config' for config format.
@@ -5458,8 +5540,11 @@ error if it is not an existing directory.
 
 BUFFER-NAME names the shell's buffer, defaulting to CONFIG's
 `:buffer-name' and the project's name, for example
-\"Claude Code Agent @ proj\".  If taken, NEW-SESSION makes it unique,
-for example \"Claude Code Agent @ proj<2>\".
+\"Claude Code @ proj\".  If taken, by a buffer or as another
+shell's base name (see `agent-shell--unique-base-buffer-name'), it's
+made unique, for example \"Claude Code @ proj<2>\".
+With FIXED-BUFFER-NAME, BUFFER-NAME is never generated again (see
+`agent-shell-buffer-name-format').
 
 Set NO-FOCUS to start in background.
 Set NEW-SESSION to start a separate new session.
@@ -5541,8 +5626,9 @@ variable (see makunbound)"))
              :no-focus t  ;; Always use no-focus, handle display below
              :welcome-function nil ;; Defer showing welcome text
              :new-session new-session
-             :buffer-name (or buffer-name
-                              (agent-shell--format-buffer-name (map-elt config :buffer-name) (agent-shell--project-name)))
+             :buffer-name (agent-shell--unique-base-buffer-name
+                           (or buffer-name
+                               (agent-shell--format-buffer-name (map-elt config :buffer-name) (agent-shell--project-name))))
              :mode-line-name (map-elt config :mode-line-name)
              ;; Skip shell-maker's per-start command aliasing so it does not
              ;; alias `agent-shell-submit' internally.  We alias
@@ -5583,6 +5669,10 @@ variable (see makunbound)"))
                                                                       agent-shell-outgoing-request-decorator)
                                       :launch-cookie launch-cookie
                                       :agent-config config))
+      (map-put! agent-shell--state :base-buffer-name (buffer-name shell-buffer))
+      ;; Set before anything can rename the shell.
+      (when fixed-buffer-name
+        (setq-local agent-shell-buffer-name-format 'fixed))
       ;; Initialize buffer-local shell-maker-config
       (setq-local agent-shell--shell-maker-config shell-maker-config)
       (setq-local filter-buffer-substring-function #'agent-shell--filter-buffer-substring)
@@ -5599,6 +5689,9 @@ variable (see makunbound)"))
       (add-hook 'kill-emacs-hook #'agent-shell--save-sessions -50)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
       (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
+      (add-hook 'buffer-list-update-hook
+                (agent-shell--make-rename-handler shell-buffer) nil t)
+      (add-hook 'shell-maker-finish-output-hook #'agent-shell--sync-status nil t)
       (agent-shell-ui-mode +1)
       (add-hook 'agent-shell-ui-post-expand-fragment-at-point-hook
                 #'agent-shell--render-markdown nil t)
@@ -5660,6 +5753,14 @@ variable (see makunbound)"))
       ;; Land point on the freshly shown prompt (see #668).  Later context
       ;; insertion / user edits move it from here; bootstrapping does not.
       (goto-char (point-max))
+      (agent-shell-subscribe-to
+       :shell-buffer shell-buffer
+       :event 'session-title-changed
+       :on-event #'agent-shell--refresh-buffer-name)
+      (agent-shell-subscribe-to
+       :shell-buffer shell-buffer
+       :event 'status-changed
+       :on-event #'agent-shell--refresh-buffer-name)
       ;; Kick off ACP session bootstrapping.  `new-deferred' (deprecated)
       ;; defers this until the first prompt is sent.
       (unless (eq agent-shell-session-strategy 'new-deferred)
@@ -7439,6 +7540,8 @@ Session events:
     :data contains :stop-reason, :usage and :meta
   `session-title-changed' - Session title updated
     :data contains :title
+  `status-changed'        - `agent-shell-status' changed
+    :data contains :status
   `session-restored'      - Reloaded session fully replayed and settled
   `input-submitted'       - User submitted input to the agent
     :data contains :prompt (the text sent to the agent, with any
@@ -11850,11 +11953,18 @@ indicator (see `agent-shell-busy-indicator-frames' and
 For example, with both set to \"(busy)\", a turn redraws on its starting
 tick, its first busy tick and its ending tick, and on none in between.
 
+Each tick also syncs the shell's status (see `agent-shell--sync-status'),
+unless it lands mid-redisplay.
+
 Busy ticks landing mid-redisplay (see `agent-shell--text-change-unsafe-p')
 are skipped; the next one catches up."
   (let ((shell-frames nil)
         (viewport-frames nil))
     (lambda (_heartbeat status)
+      (when (and (buffer-live-p shell-buffer)
+                 (not (agent-shell--text-change-unsafe-p)))
+        (with-current-buffer shell-buffer
+          (agent-shell--sync-status)))
       (when-let* (((buffer-live-p shell-buffer))
                   ((not (and (eq status 'busy)
                              (agent-shell--text-change-unsafe-p))))

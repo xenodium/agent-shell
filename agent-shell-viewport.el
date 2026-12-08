@@ -827,6 +827,69 @@ With EXISTING-ONLY, only return existing buffers without creating."
               (agent-shell-viewport-edit-mode)
               (current-buffer))))))))
 
+(defun agent-shell-viewport--follow-shell-rename (old-shell-name new-shell-name)
+  "Rename the viewport paired with OLD-SHELL-NAME to pair with NEW-SHELL-NAME.
+
+Viewports pair with their shell by name (see `agent-shell-viewport--buffer'),
+so a renamed shell must carry its viewport along.  Does nothing when the
+shell has no viewport.
+
+For example, renaming shell \"Claude @ proj: Fix tests\" to \"work\"
+renames its viewport from \"Claude @ proj: Fix tests [viewport]\" to
+\"work [viewport]\"."
+  (when-let* ((viewport-buffer (get-buffer (concat old-shell-name
+                                                   agent-shell-viewport--suffix))))
+    (with-current-buffer viewport-buffer
+      (rename-buffer (concat new-shell-name agent-shell-viewport--suffix) t))))
+
+(defun agent-shell-viewport--make-viewport-rename-handler (viewport-buffer)
+  "Return a `buffer-list-update-hook' function renaming VIEWPORT-BUFFER's shell.
+
+The counterpart of `agent-shell-viewport--follow-shell-rename':
+renaming VIEWPORT-BUFFER renames its shell to match, keeping the pair.
+The viewport suffix is restored if dropped.  Add it to VIEWPORT-BUFFER's
+local hook, which runs with VIEWPORT-BUFFER current (as `rename-buffer'
+does with the renamed buffer).
+
+For example, renaming viewport \"proj [viewport]\" to either \"work\"
+or \"work [viewport]\" renames shell \"proj\" to \"work\" and leaves
+the viewport as \"work [viewport]\"."
+  (let ((viewport-name (buffer-name viewport-buffer)))
+    (lambda ()
+      (when-let* ((new-viewport-name (buffer-name viewport-buffer))
+                  ((not (equal new-viewport-name viewport-name))))
+        (let ((old-viewport-name viewport-name))
+          (setq viewport-name new-viewport-name)
+          ;; A shell renamed first has already renamed this viewport (see
+          ;; `agent-shell-viewport--follow-shell-rename'), so the
+          ;; shell's old name no longer resolves and there's nothing to do.
+          (when-let* (((string-suffix-p agent-shell-viewport--suffix old-viewport-name))
+                      (shell-buffer (get-buffer (string-remove-suffix
+                                                 agent-shell-viewport--suffix
+                                                 old-viewport-name)))
+                      ((provided-mode-derived-p
+                        (buffer-local-value 'major-mode shell-buffer)
+                        'agent-shell-mode)))
+            ;; Restore a dropped suffix first, so the shell can take the
+            ;; name.  Names are recorded before each rename, making the
+            ;; renames' own hook runs no-ops.
+            (unless (string-suffix-p agent-shell-viewport--suffix viewport-name)
+              (setq viewport-name (generate-new-buffer-name
+                                   (concat viewport-name agent-shell-viewport--suffix)))
+              (rename-buffer viewport-name))
+            (with-current-buffer shell-buffer
+              (rename-buffer (string-remove-suffix agent-shell-viewport--suffix
+                                                   new-viewport-name)
+                             t))
+            ;; The shell may have taken a unique variant (for example,
+            ;; "work<2>"), so follow it.
+            (unless (equal viewport-name (concat (buffer-name shell-buffer)
+                                                 agent-shell-viewport--suffix))
+              (setq viewport-name (generate-new-buffer-name
+                                   (concat (buffer-name shell-buffer)
+                                           agent-shell-viewport--suffix)))
+              (rename-buffer viewport-name))))))))
+
 (cl-defun agent-shell-viewport--setup-reply (&key quoted-text)
   "Set up the buffer to compose a reply.
 
@@ -1711,6 +1774,8 @@ For example, offer to kill associated shell session."
   ;; A major-mode change keeps `buffer-undo-list', so without this undo
   ;; in compose brings back the pages view mode erased and inserted.
   (setq buffer-undo-list nil)
+  (add-hook 'buffer-list-update-hook
+            (agent-shell-viewport--make-viewport-rename-handler (current-buffer)) nil t)
   (add-hook 'kill-buffer-hook #'agent-shell-viewport--clean-up nil t))
 
 (define-derived-mode agent-shell-viewport-view-mode text-mode "Agent Shell Viewport (View)"
@@ -1730,6 +1795,8 @@ For example, offer to kill associated shell session."
   (setq-local end-of-defun-function #'agent-shell--end-of-block)
   (add-hook 'xref-backend-functions #'agent-shell-markdown-xref-backend nil t)
   (setq buffer-read-only t)
+  (add-hook 'buffer-list-update-hook
+            (agent-shell-viewport--make-viewport-rename-handler (current-buffer)) nil t)
   (add-hook 'kill-buffer-hook #'agent-shell-viewport--clean-up nil t))
 
 (provide 'agent-shell-viewport)

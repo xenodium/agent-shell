@@ -8642,6 +8642,9 @@ A handled notification skips core but still records activity."
   (let ((agent-shell-buffer-name-format 'kebab-case))
     (should (equal (agent-shell--buffer-name-prefix "Claude Code")
                    "claude-code-agent @ ")))
+  (let ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title))
+    (should (equal (agent-shell--buffer-name-prefix "Claude")
+                   "Claude @ ")))
   ;; A custom formatter cannot be decomposed into a prefix.
   (let ((agent-shell-buffer-name-format (lambda (agent-name project-name)
                                           (format "%s: %s" agent-name project-name))))
@@ -8658,7 +8661,308 @@ A handled notification skips core but still records activity."
   (let ((agent-shell-buffer-name-format (lambda (agent-name project-name)
                                           (format "%s: %s" agent-name project-name))))
     (should (equal (agent-shell--format-buffer-name "Claude" "agent-shell")
-                   "Claude: agent-shell"))))
+                   "Claude: agent-shell")))
+  ;; A new shell has no name to keep yet, so it's named as with `default'.
+  (let ((agent-shell-buffer-name-format 'fixed))
+    (should (equal (agent-shell--format-buffer-name "Claude" "agent-shell")
+                   "Claude Agent @ agent-shell"))))
+
+(ert-deftest agent-shell--format-buffer-name-runs-in-shell-buffer-test ()
+  "A custom format runs in the given shell, else outside any shell."
+  (let ((agent-shell-buffer-name-format (lambda (_agent-name project-name)
+                                          (format "%s %s" project-name (buffer-name))))
+        (shell-buffer (generate-new-buffer "shell")))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (should (equal (agent-shell--format-buffer-name "Claude" "proj" shell-buffer)
+                         "proj shell"))
+          (should-not (equal (agent-shell--format-buffer-name "Claude" "proj")
+                             "proj shell")))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell--short-session-title-test ()
+  "Test session titles shorten to their first line, at most 50 characters."
+  (should-not (agent-shell--short-session-title nil))
+  (should-not (agent-shell--short-session-title " \nmore"))
+  (should (equal (agent-shell--short-session-title " Fix flaky tests \nmore")
+                 "Fix flaky tests"))
+  (should (equal (agent-shell--short-session-title (make-string 60 ?a))
+                 (concat (make-string 47 ?a) "..."))))
+
+(defun agent-shell-tests--make-named-shell (name &optional base-name title)
+  "Return an `agent-shell-mode' buffer NAME with BASE-NAME and session TITLE."
+  (with-current-buffer (generate-new-buffer name)
+    (setq major-mode 'agent-shell-mode)
+    (setq-local agent-shell--state
+                (agent-shell--make-state
+                 :agent-config '((:buffer-name . "Claude")
+                                 (:identifier . claude))))
+    (map-put! agent-shell--state :base-buffer-name (or base-name name))
+    (map-put! (map-elt agent-shell--state :session) :title title)
+    (current-buffer)))
+
+(ert-deftest agent-shell-buffer-name-with-title-test ()
+  "Test titled names drop the base name's <N>, which untitled names keep."
+  (should (equal (agent-shell-buffer-name-with-title "Claude" "proj")
+                 "Claude @ proj"))
+  (let ((untitled (agent-shell-tests--make-named-shell
+                   "untitled" "Claude @ proj<2>"))
+        (titled (agent-shell-tests--make-named-shell
+                 "titled" "Claude @ proj<3>" "Fix flaky tests\nmore")))
+    (unwind-protect
+        (progn
+          (with-current-buffer untitled
+            (should (equal (agent-shell-buffer-name-with-title "Claude" "proj")
+                           "Claude @ proj<2>")))
+          (with-current-buffer titled
+            (should (equal (agent-shell-buffer-name-with-title "Claude" "proj")
+                           "Claude @ proj: Fix flaky tests"))))
+      (kill-buffer untitled)
+      (kill-buffer titled))))
+
+(ert-deftest agent-shell--refresh-buffer-name-same-title-test ()
+  "Test shells in one project with the same title still get unique names."
+  (let ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
+        (first (agent-shell-tests--make-named-shell
+                "Claude @ proj: Fix tests" "Claude @ proj" "Fix tests"))
+        (second (agent-shell-tests--make-named-shell
+                 "Claude @ proj<2>" "Claude @ proj<2>" "Fix tests")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--project-name)
+                   (lambda () "proj")))
+          (with-current-buffer second
+            (agent-shell--refresh-buffer-name))
+          (should (equal (buffer-name second) "Claude @ proj: Fix tests<2>"))
+          (with-current-buffer second
+            (agent-shell--refresh-buffer-name))
+          (should (equal (buffer-name second) "Claude @ proj: Fix tests<2>")))
+      (kill-buffer first)
+      (kill-buffer second))))
+
+(ert-deftest agent-shell--upgrade-base-buffer-name-test ()
+  "Test only names with the `default' prefix take the titled one."
+  (should (equal (agent-shell--upgrade-base-buffer-name
+                  "Claude Agent @ proj<2>" "Claude")
+                 "Claude @ proj<2>"))
+  (should (equal (agent-shell--upgrade-base-buffer-name "Claude @ proj" "Claude")
+                 "Claude @ proj"))
+  (should (equal (agent-shell--upgrade-base-buffer-name "work" "Claude")
+                 "work")))
+
+(ert-deftest agent-shell--unique-base-buffer-name-test ()
+  "Test base names avoid both buffer names and other shells' base names."
+  (should (equal (agent-shell--unique-base-buffer-name "Claude @ proj")
+                 "Claude @ proj"))
+  (let ((shell (agent-shell-tests--make-named-shell
+                "Claude @ proj: Fix flaky tests" "Claude @ proj"))
+        (other (generate-new-buffer "Claude @ proj<2>")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers)
+                   (lambda () (list shell))))
+          (should (equal (agent-shell--unique-base-buffer-name "Claude @ proj")
+                         "Claude @ proj<3>")))
+      (kill-buffer shell)
+      (kill-buffer other))))
+
+(defun agent-shell-tests--picker-candidates (buffers)
+  "Return the candidates `agent-shell--read-shell-buffer' offers for BUFFERS."
+  (let ((candidates nil)
+        (agent-shell-show-config-icons nil))
+    (cl-letf (((symbol-function 'agent-shell-status) (lambda (&rest _) 'ready))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt collection &rest _)
+                 (setq candidates (funcall collection "" nil t))
+                 (car candidates))))
+      (agent-shell--read-shell-buffer :buffers buffers))
+    candidates))
+
+(ert-deftest agent-shell--read-shell-buffer-titled-names-test ()
+  "Test titled names of one agent list exactly as their untitled names did."
+  (let ((agent-shell-buffer-name-format 'default)
+        (untitled (list (agent-shell-tests--make-named-shell
+                         "Claude Agent @ proj" nil "Fix flaky tests")
+                        (agent-shell-tests--make-named-shell
+                         "Claude Agent @ proj<2>" nil "Add tests"))))
+    (unwind-protect
+        (let ((expected (agent-shell-tests--picker-candidates untitled)))
+          (seq-do #'kill-buffer untitled)
+          (setq untitled nil)
+          (let* ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
+                 (titled (list (agent-shell-tests--make-named-shell
+                                "Claude @ proj: Fix flaky tests"
+                                "Claude @ proj" "Fix flaky tests")
+                               (agent-shell-tests--make-named-shell
+                                "Claude @ proj: Add tests"
+                                "Claude @ proj<2>" "Add tests"))))
+            (unwind-protect
+                (progn
+                  (should (equal (mapcar #'substring-no-properties expected)
+                                 '("proj    ready Fix flaky tests"
+                                   "proj<2> ready Add tests")))
+                  (should (equal-including-properties
+                           (agent-shell-tests--picker-candidates titled)
+                           expected)))
+              (seq-do #'kill-buffer titled))))
+      (seq-do #'kill-buffer untitled))))
+
+(ert-deftest agent-shell--refresh-buffer-name-test ()
+  "A function format renames the shell, until renamed by other means."
+  (let* ((status 'busy)
+         (agent-shell-buffer-name-format (lambda (_agent-name project-name)
+                                           (format "%s [%s]" project-name status)))
+         (shell-buffer (generate-new-buffer "proj [busy]")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--project-name)
+                   (lambda () "proj")))
+          (with-current-buffer shell-buffer
+            (setq major-mode 'agent-shell-mode)
+            (setq-local agent-shell--state
+                        (agent-shell--make-state
+                         :agent-config '((:buffer-name . "Claude"))))
+            (add-hook 'buffer-list-update-hook
+                      (agent-shell--make-rename-handler shell-buffer) nil t)
+            (setq status 'ready)
+            (agent-shell--refresh-buffer-name)
+            (should (equal (buffer-name) "proj [ready]"))
+            (should-not (local-variable-p 'agent-shell-buffer-name-format))
+            (rename-buffer "work")
+            (should (eq agent-shell-buffer-name-format 'fixed))
+            (setq status 'busy)
+            (agent-shell--refresh-buffer-name)
+            (should (equal (buffer-name) "work"))))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell--refresh-buffer-name-ignores-symbol-format-test ()
+  "Built-in formats never rename the shell."
+  (let ((agent-shell-buffer-name-format 'default)
+        (shell-buffer (generate-new-buffer "work")))
+    (unwind-protect
+        (with-current-buffer shell-buffer
+          (setq-local agent-shell--state
+                      (agent-shell--make-state
+                       :agent-config '((:buffer-name . "Claude"))))
+          (agent-shell--refresh-buffer-name)
+          (should (equal (buffer-name) "work")))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell--sync-status-test ()
+  "Only a status change emits `status-changed'."
+  (let ((status 'busy)
+        (emitted nil))
+    (with-temp-buffer
+      (setq major-mode 'agent-shell-mode)
+      (setq-local agent-shell--state (agent-shell--make-state))
+      (cl-letf (((symbol-function 'agent-shell-status)
+                 (lambda (&rest _) status))
+                ((symbol-function 'agent-shell--emit-event)
+                 (cl-function
+                  (lambda (&key event data)
+                    (push (cons event (map-elt data :status)) emitted)))))
+        (agent-shell--sync-status)
+        (agent-shell--sync-status)
+        (setq status 'ready)
+        (agent-shell--sync-status)
+        (should (equal (reverse emitted)
+                       '((status-changed . busy)
+                         (status-changed . ready))))))))
+
+(ert-deftest agent-shell--make-rename-handler-test ()
+  "Renaming a shell renames its viewport and fixes the shell's name."
+  (let* ((shell-buffer (agent-shell-tests--make-named-shell "shell"))
+         (viewport-buffer (generate-new-buffer
+                           (concat "shell" agent-shell-viewport--suffix))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--project-name)
+                   (lambda () "proj")))
+          (with-current-buffer shell-buffer
+            (add-hook 'buffer-list-update-hook
+                      (agent-shell--make-rename-handler shell-buffer)
+                      nil t)
+            (rename-buffer "work"))
+          (should (eq (buffer-local-value 'agent-shell-buffer-name-format shell-buffer)
+                      'fixed))
+          (should (equal (buffer-name viewport-buffer)
+                         (concat "work" agent-shell-viewport--suffix)))
+          (should (eq (agent-shell-viewport--buffer :shell-buffer shell-buffer
+                                                    :existing-only t)
+                      viewport-buffer))
+          (should (eq (agent-shell-viewport--shell-buffer viewport-buffer)
+                      shell-buffer)))
+      (kill-buffer shell-buffer)
+      (kill-buffer viewport-buffer))))
+
+(defun agent-shell-tests--make-renamable-pair (name)
+  "Return (SHELL . VIEWPORT) buffers named after NAME, renaming in step."
+  (let* ((shell-buffer (generate-new-buffer name))
+         (viewport-buffer (generate-new-buffer
+                           (concat name agent-shell-viewport--suffix))))
+    (with-current-buffer shell-buffer
+      (setq major-mode 'agent-shell-mode)
+      (add-hook 'buffer-list-update-hook
+                (agent-shell--make-rename-handler shell-buffer)
+                nil t))
+    (with-current-buffer viewport-buffer
+      (add-hook 'buffer-list-update-hook
+                (agent-shell-viewport--make-viewport-rename-handler viewport-buffer)
+                nil t))
+    (cons shell-buffer viewport-buffer)))
+
+(ert-deftest agent-shell-viewport--make-viewport-rename-handler-test ()
+  "Renaming a viewport renames its shell, with or without the suffix."
+  (dolist (new-name (list (concat "work" agent-shell-viewport--suffix) "work"))
+    (let ((pair (agent-shell-tests--make-renamable-pair "proj")))
+      (unwind-protect
+          (progn
+            (with-current-buffer (cdr pair)
+              (rename-buffer new-name))
+            (should (equal (buffer-name (car pair)) "work"))
+            (should (eq (buffer-local-value 'agent-shell-buffer-name-format (car pair))
+                        'fixed))
+            (should (equal (buffer-name (cdr pair))
+                           (concat "work" agent-shell-viewport--suffix)))
+            (should (eq (agent-shell-viewport--shell-buffer (cdr pair))
+                        (car pair)))
+            ;; Renaming the shell afterwards still carries the viewport.
+            (with-current-buffer (car pair)
+              (rename-buffer "later"))
+            (should (equal (buffer-name (cdr pair))
+                           (concat "later" agent-shell-viewport--suffix))))
+        (kill-buffer (car pair))
+        (kill-buffer (cdr pair))))))
+
+(ert-deftest agent-shell-viewport--make-viewport-rename-handler-collision-test ()
+  "A viewport renamed to a taken shell name follows the shell's unique name."
+  (let ((pair (agent-shell-tests--make-renamable-pair "proj"))
+        (other (generate-new-buffer "work")))
+    (unwind-protect
+        (progn
+          (with-current-buffer (cdr pair)
+            (rename-buffer (concat "work" agent-shell-viewport--suffix)))
+          (should (equal (buffer-name (car pair)) "work<2>"))
+          (should (equal (buffer-name (cdr pair))
+                         (concat "work<2>" agent-shell-viewport--suffix)))
+          (should (eq (agent-shell-viewport--shell-buffer (cdr pair))
+                      (car pair))))
+      (kill-buffer (car pair))
+      (kill-buffer (cdr pair))
+      (kill-buffer other))))
+
+(ert-deftest agent-shell-viewport-modes-install-viewport-rename-handler-test ()
+  "Both viewport modes keep renaming the shell after switching modes."
+  (let ((shell-buffer (generate-new-buffer "proj"))
+        (viewport-buffer (generate-new-buffer
+                          (concat "proj" agent-shell-viewport--suffix))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-viewport--update-header) #'ignore))
+          (with-current-buffer shell-buffer
+            (setq major-mode 'agent-shell-mode))
+          (with-current-buffer viewport-buffer
+            (agent-shell-viewport-edit-mode)
+            (agent-shell-viewport-view-mode)
+            (rename-buffer "work"))
+          (should (equal (buffer-name shell-buffer) "work")))
+      (kill-buffer shell-buffer)
+      (kill-buffer viewport-buffer))))
 
 (ert-deftest agent-shell--live-input-prompt-p-test ()
   "Test `agent-shell--live-input-prompt-p' across buffer states."
@@ -10472,6 +10776,38 @@ shell is left working in a directory that was just deleted."
         (kill-buffer new-shell-buffer))
       (when (file-directory-p temp-dir)
         (delete-directory temp-dir t)))))
+(ert-deftest agent-shell-restart-keeps-fixed-name-test ()
+  "Test restarting passes on a fixed name as is, and a generated one's base."
+  (dolist (fixed '(t nil))
+    (let ((start-args nil)
+          (new-shell-buffer nil)
+          (shell-buffer (generate-new-buffer "Claude @ proj: Old title")))
+      (unwind-protect
+          (progn
+            (with-current-buffer shell-buffer
+              (setq major-mode 'agent-shell-mode)
+              (setq-local agent-shell--state (agent-shell--make-state))
+              (map-put! agent-shell--state :base-buffer-name "Claude @ proj")
+              (when fixed
+                (setq-local agent-shell-buffer-name-format 'fixed))
+              (cl-letf (((symbol-function 'agent-shell--start)
+                         (lambda (&rest args)
+                           (setq start-args args)
+                           (setq new-shell-buffer
+                                 (generate-new-buffer " *agent-shell-restart-test-new*"))))
+                        ((symbol-function 'agent-shell--display-buffer) #'ignore)
+                        ((symbol-function 'agent-shell-viewport--show-buffer) #'ignore))
+                (agent-shell-restart)))
+            (should (equal (plist-get start-args :buffer-name)
+                           (if fixed
+                               "Claude @ proj: Old title"
+                             "Claude @ proj")))
+            (should (eq (plist-get start-args :fixed-buffer-name) fixed)))
+        (when (buffer-live-p shell-buffer)
+          (kill-buffer shell-buffer))
+        (when (buffer-live-p new-shell-buffer)
+          (kill-buffer new-shell-buffer))))))
+
 (ert-deftest agent-shell-experimental--make-session-steering-request-test ()
   "Test `agent-shell-experimental--make-session-steering-request'."
   (let ((request (agent-shell-experimental--make-session-steering-request
@@ -11166,6 +11502,29 @@ tick after an off-screen one."
             (setq frame nil)
             (funcall handler nil 'ended)
             (should (= redraws 4))))
+      (kill-buffer shell-buffer))))
+
+(ert-deftest agent-shell--make-heartbeat-handler-syncs-status-test ()
+  "Every tick syncs the shell's status, except one landing mid-redisplay."
+  (let ((shell-buffer (generate-new-buffer "*agent-shell-heartbeat-test*"))
+        (syncs 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--sync-status)
+                   (lambda () (setq syncs (1+ syncs))))
+                  ((symbol-function 'agent-shell--busy-indicator-frame) #'ignore)
+                  ((symbol-function 'agent-shell-viewport--buffer) #'ignore)
+                  ((symbol-function 'get-buffer-window) #'ignore)
+                  ((symbol-function 'agent-shell--update-header-and-mode-line) #'ignore))
+          (let ((handler (agent-shell--make-heartbeat-handler shell-buffer))
+                (agent-shell-chat-mode nil))
+            (funcall handler nil 'started)
+            (funcall handler nil 'busy)
+            (should (= syncs 2))
+            (let ((inhibit-redisplay t))
+              (funcall handler nil 'busy))
+            (should (= syncs 2))
+            (funcall handler nil 'ended)
+            (should (= syncs 3))))
       (kill-buffer shell-buffer))))
 
 (defun agent-shell-tests--beat (status value)

@@ -35,11 +35,13 @@
 (declare-function agent-shell--display-buffer "agent-shell")
 (declare-function agent-shell--resolve-config-designator "agent-shell")
 (declare-function agent-shell--start "agent-shell")
+(declare-function agent-shell--upgrade-base-buffer-name "agent-shell-buffer-name")
 (declare-function agent-shell-buffers "agent-shell")
 (declare-function agent-shell-cwd "agent-shell-project")
 (declare-function agent-shell-viewport--show-buffer "agent-shell-viewport")
 
 (defvar agent-shell--state)
+(defvar agent-shell-buffer-name-format)
 (defvar agent-shell-prefer-viewport-interaction)
 
 (defvar agent-shell--saved-sessions-file
@@ -55,11 +57,17 @@ resumed and never prompted.  Agents may not keep such sessions (Claude
 Code only does after the first prompt), so there would be nothing to
 restore.
 
+:buffer-name is the shell's base name when a function generates its
+names (see `agent-shell-buffer-name-format'), so they're generated
+again.  :fixed-name is non-nil when the shell's name was fixed by a
+manual rename (see `agent-shell--make-rename-handler'), so it stays fixed.
+
 For example, for a Claude Code shell in ~/proj/, returns
 \\='((:identifier . claude-code)
     (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
     (:cwd . \"/Users/me/proj/\")
-    (:buffer-name . \"Claude Code Agent @ proj\"))"
+    (:buffer-name . \"Claude Code @ proj\")
+    (:fixed-name . nil))"
   (with-current-buffer shell-buffer
     (when-let* ((session-id (map-nested-elt agent-shell--state '(:session :id)))
                 ((or (map-elt agent-shell--state :supports-session-load)
@@ -70,7 +78,12 @@ For example, for a Claude Code shell in ~/proj/, returns
                                               '(:agent-config :identifier)))
             (cons :session-id session-id)
             (cons :cwd (file-name-as-directory (agent-shell-cwd)))
-            (cons :buffer-name (buffer-name))))))
+            ;; Generated names are restored from their base, so they're
+            ;; generated again rather than keeping a stale title.
+            (cons :buffer-name (or (when (functionp agent-shell-buffer-name-format)
+                                     (map-elt agent-shell--state :base-buffer-name))
+                                   (buffer-name)))
+            (cons :fixed-name (eq agent-shell-buffer-name-format 'fixed))))))
 
 (defun agent-shell--save-sessions ()
   "Save the restorable sessions of all shells to a file.
@@ -85,7 +98,8 @@ file holds:
   (((:identifier . claude-code)
     (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
     (:cwd . \"/Users/me/proj/\")
-    (:buffer-name . \"Claude Code Agent @ proj\")))
+    (:buffer-name . \"Claude Code @ proj\")
+    (:fixed-name . nil)))
 
 Added to `kill-emacs-hook' when a shell starts."
   (unless noninteractive
@@ -111,7 +125,8 @@ For example, with one Claude Code shell open at exit, returns
 \\='(((:identifier . claude-code)
      (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
      (:cwd . \"/Users/me/proj/\")
-     (:buffer-name . \"Claude Code Agent @ proj\")))"
+     (:buffer-name . \"Claude Code @ proj\")
+     (:fixed-name . nil)))"
   (when (file-readable-p agent-shell--saved-sessions-file)
     (with-temp-buffer
       (insert-file-contents agent-shell--saved-sessions-file)
@@ -124,7 +139,7 @@ For example, with one Claude Code shell open at exit, returns
 
 Counts a shell still resuming a session as holding it.
 
-For example, with \"Claude Code Agent @ proj\" open on session
+For example, with \"Claude Code @ proj\" open on session
 \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\", returns that shell's
 buffer for a SESSION with that `:session-id'."
   (seq-find (lambda (shell-buffer)
@@ -193,15 +208,28 @@ answered, whether restored or declined."
                                        (map-elt session :cwd))))
              (t
               (condition-case err
-                  (push (agent-shell--start
-                         :config config
-                         :session-id (map-elt session :session-id)
-                         :cwd (map-elt session :cwd)
-                         :buffer-name (unless (get-buffer (map-elt session :buffer-name))
-                                        (map-elt session :buffer-name))
-                         :new-session t
-                         :no-focus t)
-                        shells)
+                  ;; TODO: Restore `:buffer-name' as saved after 2027-06-08
+                  ;; (see `agent-shell--upgrade-base-buffer-name').
+                  (let* ((saved-name (if (and (eq agent-shell-buffer-name-format
+                                                  'agent-shell-buffer-name-with-title)
+                                              (not (map-elt session :fixed-name)))
+                                         (agent-shell--upgrade-base-buffer-name
+                                          (map-elt session :buffer-name)
+                                          (map-elt config :buffer-name))
+                                       (map-elt session :buffer-name)))
+                         (buffer-name (unless (get-buffer saved-name)
+                                        saved-name)))
+                    (push (agent-shell--start
+                           :config config
+                           :session-id (map-elt session :session-id)
+                           :cwd (map-elt session :cwd)
+                           :buffer-name buffer-name
+                           ;; Only a name restored as saved can stay fixed.
+                           :fixed-buffer-name (and buffer-name
+                                                   (map-elt session :fixed-name))
+                           :new-session t
+                           :no-focus t)
+                          shells))
                 (error
                  (display-warning 'agent-shell
                                   (format "%s: %s, skipping restoration"
