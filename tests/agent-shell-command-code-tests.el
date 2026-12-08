@@ -29,12 +29,40 @@
       (should (equal (funcall default-config-options-fn)
                      '(("mode" . "plan")))))))
 
+(ert-deftest agent-shell-command-code-default-model-id-test ()
+  "Test that Command Code config exposes default model id."
+  (let ((default-model-id-fn
+         (map-elt (agent-shell-command-code-make-agent-config) :default-model-id)))
+
+    (let ((agent-shell-command-code-default-model-id nil))
+      (should (null (funcall default-model-id-fn))))
+
+    (let ((agent-shell-command-code-default-model-id "deepseek-v4-pro"))
+      (should (string= (funcall default-model-id-fn) "deepseek-v4-pro")))
+
+    (let ((agent-shell-command-code-default-model-id
+           (lambda () "qwen4-max")))
+      (should (string= (funcall default-model-id-fn) "qwen4-max")))))
+
+(ert-deftest agent-shell-command-code-default-session-mode-id-test ()
+  "Test that Command Code config exposes default session mode id."
+  (let ((default-session-mode-id-fn
+         (map-elt (agent-shell-command-code-make-agent-config) :default-session-mode-id)))
+
+    (let ((agent-shell-command-code-default-session-mode-id nil))
+      (should (null (funcall default-session-mode-id-fn))))
+
+    (let ((agent-shell-command-code-default-session-mode-id "plan"))
+      (should (string= (funcall default-session-mode-id-fn) "plan")))))
+
 (ert-deftest agent-shell-command-code-default-acp-command-test ()
   "Test that the default ACP command uses the full binary name.
 
-\"cmd\" is the system shell on native Windows, so the default must be
-the name that works on every platform."
-  (should (equal (default-value 'agent-shell-command-code-acp-command)
+\"cmd\" is the system shell on native Windows, so the declared default
+must be the name that works on every platform.  The declared default is
+checked rather than the current value, so the test passes for users who
+customize the variable."
+  (should (equal (eval (car (get 'agent-shell-command-code-acp-command 'standard-value)) t)
                  '("command-code" "acp"))))
 
 (ert-deftest agent-shell-command-code-make-client-uses-acp-command-test ()
