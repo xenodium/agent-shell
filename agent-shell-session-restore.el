@@ -169,7 +169,7 @@ conversation is shown.
 Sessions already open in a shell are left out.  Those whose agent is
 no longer in `agent-shell-agent-configs', or whose directory no longer
 exists, are skipped with a warning.  Saved sessions are forgotten once
-restored."
+answered, whether restored or declined."
   (interactive)
   (let ((sessions (or (seq-remove #'agent-shell--session-open-p
                                   (agent-shell--read-saved-sessions))
@@ -177,7 +177,7 @@ restored."
     (when (y-or-n-p (format "Restore %d session%s?"
                             (seq-length sessions)
                             (if (= (seq-length sessions) 1) "" "s")))
-      (let ((restored nil))
+      (let ((shells nil))
         (seq-doseq (session sessions)
           (let ((config (agent-shell--resolve-config-designator
                          (map-elt session :identifier))))
@@ -201,21 +201,33 @@ restored."
                                         (map-elt session :buffer-name))
                          :new-session t
                          :no-focus t)
-                        restored)
+                        shells)
                 (error
                  (display-warning 'agent-shell
                                   (format "%s: %s, skipping restoration"
                                           (map-elt session :identifier)
                                           (error-message-string err)))))))))
-        (setq restored (nreverse restored))
-        (when restored
+        (setq shells (nreverse shells))
+        (when shells
           (if agent-shell-prefer-viewport-interaction
-              (agent-shell-viewport--show-buffer :shell-buffer (car restored))
-            (agent-shell--display-buffer (car restored))))
-        (agent-shell--raise-buffers restored)
-        (delete-file agent-shell--saved-sessions-file)
-        (message "Restored %d of %d session%s" (seq-length restored) (seq-length sessions)
-                 (if (= (seq-length sessions) 1) "" "s"))))))
+              (agent-shell-viewport--show-buffer :shell-buffer (seq-first shells))
+            (agent-shell--display-buffer (seq-first shells))))
+        (agent-shell--raise-buffers shells)
+        (message "Restored %d of %d session%s" (seq-length shells) (seq-length sessions)
+                 (if (= (seq-length sessions) 1) "" "s"))))
+    (delete-file agent-shell--saved-sessions-file)))
+
+(defun agent-shell--offer-saved-sessions ()
+  "Return the shells restored from offering saved sessions, or nil.
+
+Offers `agent-shell-restore-all-sessions' only when no shell is open
+and there are saved sessions, as right after restarting Emacs.  So
+\\[agent-shell] restores them without having to remember another
+command."
+  (when (and (not (agent-shell-buffers))
+             (agent-shell--read-saved-sessions))
+    (agent-shell-restore-all-sessions)
+    (agent-shell-buffers)))
 
 (provide 'agent-shell-session-restore)
 

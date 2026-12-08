@@ -1512,6 +1512,9 @@ time, which project detection can resolve to a directory we don't own
 
 `agent-shell' carries some DWIM (do what I mean) behaviour.
 
+If no shell is open but some were when Emacs last exited, offer to
+restore them (see `agent-shell-restore-all-sessions').
+
 If in a project without a shell, offer to create one.
 
 If already in a shell, invoke `agent-shell-toggle'.
@@ -1532,6 +1535,7 @@ With \\[universal-argument] \\[universal-argument] prefix ARG, prompt to pick an
     (agent-shell--dwim :switch-to-shell t))
    ((equal arg '(4))
     (agent-shell--dwim :new-shell t))
+   ((agent-shell--offer-saved-sessions))
    (t
     (agent-shell--dwim))))
 

@@ -251,7 +251,7 @@ Used means resumed into the shell, or prompted from it."
         (delete-file agent-shell--saved-sessions-file)))))
 
 (ert-deftest agent-shell-restore-all-sessions-declined-test ()
-  "Test declining keeps the saved sessions."
+  "Test declining forgets the saved sessions, so they're not offered again."
   (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld")))
     (with-temp-file agent-shell--saved-sessions-file
       (prin1 '(((:identifier . test)
@@ -264,10 +264,62 @@ Used means resumed into the shell, or prompted from it."
                   ((symbol-function 'agent-shell--start)
                    (lambda (&rest _) (error "Should not start"))))
           (agent-shell-restore-all-sessions)
-          (should (equal (map-elt (seq-first (agent-shell--read-saved-sessions))
-                                  :session-id)
-                         "kept")))
-      (delete-file agent-shell--saved-sessions-file))))
+          (should-not (file-exists-p agent-shell--saved-sessions-file)))
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell--offer-saved-sessions-test ()
+  "Test saved sessions are offered only with none open and some saved."
+  (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+        (shell (generate-new-buffer "shell"))
+        (shells nil)
+        (offered nil)
+        (restores nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells))
+                  ((symbol-function 'agent-shell-restore-all-sessions)
+                   (lambda () (setq offered t shells restores))))
+          ;; Nothing saved.
+          (should-not (agent-shell--offer-saved-sessions))
+          (should-not offered)
+          (with-temp-file agent-shell--saved-sessions-file
+            (prin1 '(((:identifier . test)
+                      (:session-id . "saved")
+                      (:cwd . "/tmp/")
+                      (:buffer-name . "Saved @ proj")))
+                   (current-buffer)))
+          ;; A shell is already open.
+          (setq shells (list shell))
+          (should-not (agent-shell--offer-saved-sessions))
+          (should-not offered)
+          ;; Declined, or every session skipped.
+          (setq shells nil)
+          (should-not (agent-shell--offer-saved-sessions))
+          (should offered)
+          (setq shells nil offered nil restores (list shell))
+          (should (equal (agent-shell--offer-saved-sessions) (list shell)))
+          (should offered))
+      (kill-buffer shell)
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell-offers-saved-sessions-test ()
+  "Test `agent-shell' starts no shell when it restored saved ones.
+
+A prefix argument skips the offer."
+  (let ((restored nil)
+        (dwim-args nil))
+    (cl-letf (((symbol-function 'agent-shell--offer-saved-sessions)
+               (lambda () restored))
+              ((symbol-function 'agent-shell--dwim)
+               (lambda (&rest args) (push (or args 'plain) dwim-args))))
+      (agent-shell)
+      (should (equal dwim-args '(plain)))
+      (setq dwim-args nil restored (list 'shell))
+      (agent-shell)
+      (should-not dwim-args)
+      (agent-shell '(4))
+      (should (equal dwim-args '((:new-shell t)))))))
 
 (ert-deftest agent-shell-restore-all-sessions-all-open-test ()
   "Test restoring when every saved session is already open."
