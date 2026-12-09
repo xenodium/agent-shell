@@ -85,12 +85,12 @@ customize the variable."
   (should-error (agent-shell-command-code-make-client)))
 
 (ert-deftest agent-shell-command-code-update-command-test ()
-  "Test that the update command reuses the configured program."
-  (let ((agent-shell-command-code-acp-command '("cmd" "acp"))
+  "Test that the update command uses `agent-shell-command-code-update-command'."
+  (let ((agent-shell-command-code-update-command '("zsh" "-c" "update-it"))
         (update-command-fn
          (map-elt (agent-shell-command-code-make-agent-config) :update-command)))
     (should (equal (funcall update-command-fn)
-                   '("cmd" "update")))))
+                   '("zsh" "-c" "update-it")))))
 
 (ert-deftest agent-shell-command-code-registered-test ()
   "Test that Command Code is part of the default agent configs."

@@ -51,6 +51,18 @@ Windows, where `cmd' is the system shell.  For example:
   :type '(repeat string)
   :group 'agent-shell)
 
+(defcustom agent-shell-command-code-update-command
+  '("npm" "install" "-g" "command-code@latest")
+  "Command and parameters to update the Command Code client.
+
+Run by `agent-shell-update-agent'.  The first element is the command
+name, and the rest are command parameters.  To run a script instead,
+use a shell, for example:
+
+  (\"zsh\" \"-c\" \"~/bin/update-command-code\")"
+  :type '(repeat string)
+  :group 'agent-shell)
+
 (defcustom agent-shell-command-code-environment
   nil
   "Environment variables for the Command Code ACP server.
@@ -62,8 +74,8 @@ A value given as a function is resolved each time the agent starts,
 rather than when this variable is set.  See
 `agent-shell-make-environment-variables'.
 
-Authentication is not configured here: run `cmd login' once in a
-terminal and the ACP session reuses that account.
+Authentication is not configured here: run `command-code login' once
+in a terminal and the ACP session reuses that account.
 
 Example usage to set custom environment variables:
 
@@ -127,8 +139,9 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
    :shell-prompt-regexp "cmd> "
    :icon-name "commandcode.png"
    :welcome-function #'agent-shell-command-code--welcome-message
-   ;; Authentication happens outside Emacs with `cmd login'.  The ACP
-   ;; session reuses that account, so no authenticate request is sent.
+   ;; Authentication happens outside Emacs with `command-code login'.
+   ;; The ACP session reuses that account, so no authenticate request
+   ;; is sent.
    :needs-authentication nil
    :client-maker (lambda (buffer)
                    (agent-shell-command-code-make-client :buffer buffer))
@@ -140,11 +153,10 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
    :default-config-options (lambda () agent-shell-command-code-default-config-options)
    :install-instructions
    "Install a current version with `npm install -g command-code' and
-sign in once with `cmd login' (`cmdc login' on native Windows).  ACP
-must be enabled (remove `acp' from `mods.disabled' in settings).  See
+sign in once with `command-code login'.  ACP must be enabled (remove
+`acp' from `mods.disabled' in settings).  See
 https://commandcode.ai/docs/acp for details."
-   :update-command (lambda ()
-                     (list (car agent-shell-command-code-acp-command) "update"))))
+   :update-command (lambda () agent-shell-command-code-update-command)))
 
 ;;;###autoload
 (defun agent-shell-command-code-start-agent ()
