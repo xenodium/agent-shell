@@ -125,6 +125,7 @@ Returns an agent configuration alist using `agent-shell-make-agent-config'."
    :buffer-name "Command Code"
    :shell-prompt "cmd> "
    :shell-prompt-regexp "cmd> "
+   :icon-name "commandcode.png"
    :welcome-function #'agent-shell-command-code--welcome-message
    ;; Authentication happens outside Emacs with `cmd login'.  The ACP
    ;; session reuses that account, so no authenticate request is sent.
