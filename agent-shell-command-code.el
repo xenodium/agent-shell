@@ -81,7 +81,9 @@ Example usage to set custom environment variables:
   "Default Command Code model ID.
 
 Must be one of the model ID's displayed under \"Available models\"
-when starting a new shell."
+when starting a new shell.
+
+Can be set to either a string or a function that returns a string."
   :type '(choice (const nil) (string :tag "Model ID") function)
   :group 'agent-shell)
 
@@ -102,6 +104,11 @@ An alist of (OPTION . VALUE).  Both are the ids listed under
 \"Available config options\" when starting a new shell.  OPTION also
 accepts the ACP category names (\"model\", \"mode\", \"thought_level\") for
 options carrying one.
+
+For example:
+
+  (setq agent-shell-command-code-default-config-options
+        \\='((\"mode\" . \"plan\")))
 
 Options are applied in the order listed.  An option or value Command
 Code does not offer is reported and skipped."
