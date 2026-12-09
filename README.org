@@ -384,6 +384,22 @@ If you are behind a network proxy, ~ollama pull~ will timeout. You then need to 
 
 See https://ollama.com/ for details
 
+*** Command Code
+
+For [[https://commandcode.ai][Command Code]], install with:
+
+#+begin_src bash
+npm install -g command-code
+#+end_src
+
+The =acp= subcommand is recent, so update Command Code if =command-code acp= is not available. Sign in once with =cmd login= outside Emacs. The ACP session reuses that account, so =agent-shell= sends no authentication request.
+
+=agent-shell= launches =command-code acp=. The full binary name is the same on every platform. The short alias is =cmd= on macOS, Linux and WSL, and =cmdc= on native Windows, where =cmd= is the system shell. Set =agent-shell-command-code-acp-command= to use a short alias.
+
+ACP must be enabled in Command Code: remove =acp= from =mods.disabled= in your settings. See https://commandcode.ai/docs/acp for details.
+
+Each Command Code ACP process serves one project directory, matching one =agent-shell= buffer. Command Code reads and writes files through its own permission engine, so the agent sees files on disk, not unsaved Emacs buffers.
+
 ** Installation
 
 =agent-shell= is powered by built-in =comint-shell=, via [[https://github.com/xenodium/shell-maker][shell-maker]], available on [[https://melpa.org/#/shell-maker][MELPA]].
@@ -1148,22 +1164,6 @@ always go to Evil modes if you need to with ~C-z~).
   	      (when (string-match-p "\\*agent-shell-diff\\*" (buffer-name))
   		(evil-emacs-state)))))
 #+end_src
-
-*** Command Code
-
-For [[https://commandcode.ai][Command Code]], install with:
-
-#+begin_src bash
-npm install -g command-code
-#+end_src
-
-The =acp= subcommand is recent, so update Command Code if =command-code acp= is not available. Sign in once with =cmd login= outside Emacs. The ACP session reuses that account, so =agent-shell= sends no authentication request.
-
-=agent-shell= launches =command-code acp=. The full binary name is the same on every platform. The short alias is =cmd= on macOS, Linux and WSL, and =cmdc= on native Windows, where =cmd= is the system shell. Set =agent-shell-command-code-acp-command= to use a short alias.
-
-ACP must be enabled in Command Code: remove =acp= from =mods.disabled= in your settings. See https://commandcode.ai/docs/acp for details.
-
-Each Command Code ACP process serves one project directory, matching one =agent-shell= buffer. Command Code reads and writes files through its own permission engine, so the agent sees files on disk, not unsaved Emacs buffers.
 
 * Customizations
 
