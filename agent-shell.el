@@ -4243,7 +4243,7 @@ Clears STATE's `:expanded-activity-group'."
           :state state
           :acp-request acp-request))
         ((and (equal (map-elt acp-request 'method) "elicitation/create")
-              agent-shell-elicitation--experimental-feature-enabled)
+              agent-shell-elicitation-enabled)
          (agent-shell-elicitation--on-create-request
           :state state
           :acp-request acp-request))
@@ -7883,7 +7883,7 @@ Must provide ON-INITIATED (lambda ())."
                             (version . ,agent-shell--version))
              :read-text-file-capability agent-shell-text-file-capabilities
              :write-text-file-capability agent-shell-text-file-capabilities
-             :elicitation-form-capability agent-shell-elicitation--experimental-feature-enabled)
+             :elicitation-form-capability agent-shell-elicitation-enabled)
    :on-success (lambda (acp-response)
                  (with-current-buffer shell-buffer
                    (let ((acp-session-capabilities (or (map-elt acp-response 'sessionCapabilities)

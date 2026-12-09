@@ -48,7 +48,7 @@ pushed, newest first."
   (declare (indent 1) (debug t))
   (let ((bodies (or bodies-var (gensym "bodies"))))
     `(with-temp-buffer
-       (let ((agent-shell-elicitation--experimental-feature-enabled t)
+       (let ((agent-shell-elicitation-enabled t)
              (,state-var (agent-shell-elicitation-tests--state))
              (,sent-var nil)
              (,bodies nil))
@@ -315,6 +315,104 @@ only the typed word when both were sent."
       (should (= 1 (seq-count (lambda (line) (string-match-p "Colours:" line))
                               (split-string (substring-no-properties (car bodies)) "\n")))))))
 
+(defconst agent-shell-elicitation-tests--opencode-schema
+  '((type . "object")
+    (properties
+     (q0 (type . "array") (title . "Package manager")
+         (description . "Which package manager should we use?")
+         (items . ((anyOf . [((const . "Bun") (title . "Bun") (description . "Fast"))
+                             ((const . "npm") (title . "npm")
+                              (description . "Ubiquitous"))]))))
+     (q0_custom (type . "string") (title . "Package manager (other)")
+                (description . "Add your own answer"))))
+  "The form OpenCode's `question' tool sends for a multi-select question.")
+
+(ert-deftest agent-shell-elicitation-opencode-folds-its-custom-field-test ()
+  "OpenCode's `<key>_custom' field renders as part of the question.
+
+Unlike Claude's bridge it carries no `_meta' marker: the suffix and
+description are all there is to go on.  Left unfolded, one question
+would read as two fields and could be answered twice."
+  (let ((fields (agent-shell-elicitation--parse-schema
+                 :requested-schema agent-shell-elicitation-tests--opencode-schema)))
+    (should (equal (map-elt (seq-first fields) :custom-key) "q0_custom"))
+    (should (eq (map-elt (seq-first fields) :custom-encoding) 'opencode))
+    (should (equal (map-elt (seq-elt fields 1) :folded-into) "q0"))
+    (should (equal (map-elt (seq-elt fields 1) :title) "Other")))
+  (agent-shell-elicitation-tests--with-shell (state sent bodies)
+    (agent-shell--on-request
+     :state state
+     :acp-request (agent-shell-elicitation-tests--request
+                   :id 5 :message "Questions"
+                   :schema agent-shell-elicitation-tests--opencode-schema))
+    (let ((body (substring-no-properties (car bodies))))
+      (should (string-match-p "Package manager" body))
+      (should (string-match-p "\\[ \\] Bun" body))
+      (should (string-match-p "\\[ \\] Other" body))
+      (should-not (string-match-p "Package manager (other): (empty)" body)))))
+
+(ert-deftest agent-shell-elicitation-opencode-multi-select-wire-encoding-test ()
+  "OpenCode gets ticks and typed text in the fields it reads them from.
+
+Its bridge appends a non-empty `<key>_custom' string to the array in
+`<key>'.  Sending one comma-joined string instead would deliver a single
+option named \"Bun, pnpm\" rather than two answers."
+  (dolist (case '(((("q0" . ("Bun")))
+                   . ((q0 . ["Bun"])))
+                  ((("q0_custom" . "pnpm"))
+                   . ((q0_custom . "pnpm")))
+                  ((("q0" . ("Bun")) ("q0_custom" . "pnpm"))
+                   . ((q0_custom . "pnpm") (q0 . ["Bun"])))))
+    (agent-shell-elicitation-tests--with-shell (state sent bodies)
+      (agent-shell--on-request
+       :state state
+       :acp-request (agent-shell-elicitation-tests--request
+                     :id 5 :message "Questions"
+                     :schema agent-shell-elicitation-tests--opencode-schema))
+      (dolist (pair (car case))
+        (agent-shell-elicitation--set-value state 5 (car pair) (cdr pair)))
+      (agent-shell-elicitation--submit :state state :id 5)
+      (should (equal (map-nested-elt (seq-first sent) '(:result content))
+                     (cdr case)))
+      ;; The settled form reads as one answer, ticks and typed text alike.
+      (should (string-match-p "Package manager: .*\\(?:Bun\\|pnpm\\)"
+                              (substring-no-properties (car bodies)))))))
+
+(ert-deftest agent-shell-elicitation-opencode-single-select-wire-encoding-test ()
+  "A typed answer to a single-select question replaces its option.
+
+OpenCode reads `<key>_custom' first for a single-select, so no option
+needs to travel alongside it."
+  (agent-shell-elicitation-tests--with-shell (state sent bodies)
+    (agent-shell--on-request
+     :state state
+     :acp-request (agent-shell-elicitation-tests--request
+                   :id 5 :message "Questions"
+                   :schema '((type . "object")
+                             (properties
+                              (q0 (type . "string") (title . "Package manager")
+                                  (oneOf . [((const . "Bun") (title . "Bun"))]))
+                              (q0_custom (type . "string")
+                                         (title . "Package manager (other)")
+                                         (description . "Type your own answer"))))))
+    (agent-shell-elicitation--set-values
+     state 5 (agent-shell-elicitation--clearing
+              (agent-shell-elicitation--get state 5) "q0_custom" "pnpm"))
+    (agent-shell-elicitation--submit :state state :id 5)
+    (should (equal (map-nested-elt (seq-first sent) '(:result content))
+                   '((q0_custom . "pnpm"))))))
+
+(ert-deftest agent-shell-elicitation-recognises-opencode-questionnaire-test ()
+  "An OpenCode `question' call reads as a question on a restored session.
+
+Its tool input carries `multiple' along with the questions, which is
+not part of the questionnaire shape the renderer looks for."
+  (should (agent-shell-elicitation--questionnaire-p
+           '((questions . [((header . "Package manager")
+                            (question . "Which package manager?")
+                            (multiple . :false)
+                            (options . [((label . "Bun")) ((label . "npm"))]))])))))
+
 (ert-deftest agent-shell-elicitation-sends-custom-answer-alone-test ()
   "A typed answer goes out on its own, with no option alongside it.
 
@@ -564,7 +662,7 @@ sent; answering it would claim a capability we do not have."
 The capability goes unadvertised, so this only happens if an agent asks
 anyway.  Answering keeps it from waiting on a form nobody will see."
   (agent-shell-elicitation-tests--with-shell (state sent bodies)
-    (let ((agent-shell-elicitation--experimental-feature-enabled nil))
+    (let ((agent-shell-elicitation-enabled nil))
       (agent-shell--on-request
        :state state
        :acp-request (agent-shell-elicitation-tests--request :id 5)))
@@ -860,7 +958,7 @@ it, so removing the form would erase the only account of what was asked."
 ;;; Capability
 
 (ert-deftest agent-shell-elicitation-capability-advertises-form-only-test ()
-  "The handshake advertises `form' elicitation while the feature is enabled.
+  "The handshake advertises `form' elicitation by default, and not when off.
 
 Unadvertised, a conforming agent never raises a form to begin with."
   (cl-flet ((elicitation ()
@@ -878,9 +976,9 @@ Unadvertised, a conforming agent never raises a form to begin with."
                        :shell-buffer (current-buffer)
                        :on-initiated #'ignore))))
                 (map-nested-elt sent '(:params clientCapabilities elicitation)))))
-    (let ((agent-shell-elicitation--experimental-feature-enabled t))
-      (should (equal (json-serialize (elicitation)) "{\"form\":{}}")))
-    (should-not (elicitation))))
+    (should (equal (json-serialize (elicitation)) "{\"form\":{}}"))
+    (let ((agent-shell-elicitation-enabled nil))
+      (should-not (elicitation)))))
 
 
 ;;; Keys and navigation
@@ -948,7 +1046,7 @@ so a control whose action reaches no branch of
 The buffer is displayed rather than temporary: key dispatch goes
 through the selected window, so keys pressed at a buffer nobody is
 showing resolve against something else entirely."
-  (let ((agent-shell-elicitation--experimental-feature-enabled t)
+  (let ((agent-shell-elicitation-enabled t)
         (buffer (generate-new-buffer "*agent-shell-elicitation-keys-test*"))
         (sent nil))
     (unwind-protect

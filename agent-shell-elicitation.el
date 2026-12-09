@@ -25,11 +25,13 @@
 ;; Renders `elicitation/create' requests as an in-buffer form.
 ;;
 ;; An agent uses an elicitation to ask a structured question mid-turn
-;; and wait for the answer.  Support is opt-in per client: an agent
-;; cannot tell an unimplemented elicitation from a declined one, so it
-;; adapts by not asking at all.  The Claude adapter drops its
-;; `AskUserQuestion' tool from the model's toolset when the client stays
-;; silent, and auto-declines elicitations coming from MCP servers.
+;; and wait for the answer.  Support is advertised by the client: an
+;; agent cannot tell an unimplemented elicitation from a declined one,
+;; so it adapts by not asking at all.  OpenCode sends its `question'
+;; tool as a form only when `elicitation.form' is advertised; the Claude
+;; adapter drops its `AskUserQuestion' tool from the model's toolset
+;; when the client stays silent, and auto-declines elicitations coming
+;; from MCP servers.  See `agent-shell-elicitation-enabled'.
 ;;
 ;; Advertising `elicitation.form' is therefore a promise to render any
 ;; form the schema permits, so every `ElicitationPropertySchema' variant
@@ -81,11 +83,19 @@
 
 (defvar agent-shell--transcript-file)
 
-(defvar agent-shell-elicitation--experimental-feature-enabled nil
+(defvaralias 'agent-shell-elicitation--experimental-feature-enabled
+  'agent-shell-elicitation-enabled)
+
+(defcustom agent-shell-elicitation-enabled t
   "When non-nil, render `elicitation/create' requests as in-buffer forms.
 
-Off by default while the feature soaks.  With it off the capability
-goes unadvertised, so a conforming agent never sends the request.")
+Advertising the capability is what lets agents ask questions this way:
+OpenCode's `question' tool, for instance, is only sent to clients that
+advertise `elicitation.form'.  With this off the capability goes
+unadvertised, so a conforming agent never sends a form and instead
+tells the model it cannot show the question."
+  :type 'boolean
+  :group 'agent-shell)
 
 (defun agent-shell-elicitation--questionnaire-p (raw-input)
   "Return non-nil when RAW-INPUT is an ask-the-user questionnaire.
@@ -284,14 +294,43 @@ Returns nil for an ordinary field.  See
                                agent-shell-elicitation--custom-answer-meta-key
                                'questionId)))
 
+(defconst agent-shell-elicitation--opencode-custom-descriptions
+  '("Type your own answer" "Add your own answer")
+  "Descriptions OpenCode gives the free-text companion of a question field.
+
+OpenCode's question bridge does not send the `_meta' marker Claude uses.
+Instead it names the companion `<key>_custom', titles it `<title> (other)'
+and picks one of these descriptions depending on whether the question is
+single- or multi-select.")
+
+(defun agent-shell-elicitation--opencode-custom-answer-for (field)
+  "Return the field key FIELD looks like OpenCode's free-text companion of.
+
+Returns nil unless FIELD is a text field named `<key>_custom' with one
+of OpenCode's descriptions, see
+`agent-shell-elicitation--opencode-custom-descriptions'."
+  (when-let* (((eq (map-elt field :type) 'string))
+              (key (map-elt field :key))
+              ((string-suffix-p "_custom" key))
+              ((member (map-elt field :description)
+                       agent-shell-elicitation--opencode-custom-descriptions)))
+    (substring key 0 (- (length key) (length "_custom")))))
+
 (defun agent-shell-elicitation--link-custom-answers (fields)
   "Fold each free-text companion in FIELDS into the select it answers for.
 
-The select gains `:custom-key', naming the companion; the companion gains
-`:folded-into', naming the select.  The renderer then offers the companion
-as one more option of that select rather than as a field of its own, so
-picking an option and typing an answer are alternatives rather than both
-being answerable at once.
+The select gains `:custom-key', naming the companion, and
+`:custom-encoding', saying how the agent expects the answer on the wire;
+the companion gains `:folded-into', naming the select.  The renderer then
+offers the companion as one more option of that select rather than as a
+field of its own, so picking an option and typing an answer are
+alternatives rather than both being answerable at once.
+
+Two bridges send companions today.  Claude marks one with `_meta' and
+expects a multi-select's ticks comma-joined into the companion string.
+OpenCode names one `<key>_custom' and expects the ticks in the main field
+and the typed text on its own, so the two are kept apart by
+`:custom-encoding'.
 
 A companion whose named field is missing, or is not a select, is left
 alone and renders as the ordinary text field it is.
@@ -303,21 +342,38 @@ For example, given a select `question_0' and a companion naming it:
   (let ((links (seq-keep
                 (lambda (field)
                   (when-let* (((eq (map-elt field :type) 'string))
-                              (parent-key (map-elt field :custom-answer-for))
+                              (parent-key (or (map-elt field :custom-answer-for)
+                                              (agent-shell-elicitation--opencode-custom-answer-for field)))
                               (parent (seq-find (lambda (each)
                                                   (equal (map-elt each :key) parent-key))
                                                 fields))
                               ((memq (map-elt parent :type) '(single-select multi-select))))
-                    (cons parent-key (map-elt field :key))))
+                    (list parent-key (map-elt field :key)
+                          (if (map-elt field :custom-answer-for) 'claude 'opencode))))
                 fields)))
     (seq-map (lambda (field)
-               (cond ((map-elt links (map-elt field :key))
-                      (agent-shell-elicitation--assoc-put
-                       field :custom-key (map-elt links (map-elt field :key))))
-                     ((rassoc (map-elt field :key) links)
-                      (agent-shell-elicitation--assoc-put
-                       field :folded-into (car (rassoc (map-elt field :key) links))))
-                     (t field)))
+               (if-let* ((link (seq-find (lambda (each)
+                                           (equal (car each) (map-elt field :key)))
+                                         links)))
+                   (agent-shell-elicitation--assoc-put
+                    (agent-shell-elicitation--assoc-put
+                     field :custom-key (cadr link))
+                    :custom-encoding (caddr link))
+                 (if-let* ((link (seq-find (lambda (each)
+                                             (equal (cadr each) (map-elt field :key)))
+                                           links)))
+                     (let ((folded (agent-shell-elicitation--assoc-put
+                                    field :folded-into (car link))))
+                       ;; OpenCode titles the companion "<header> (other)".
+                       ;; As an option of the question, that header is
+                       ;; already on screen, so shorten it to "Other".
+                       (if (eq (caddr link) 'opencode)
+                           (agent-shell-elicitation--assoc-put
+                            (agent-shell-elicitation--assoc-put folded :title "Other")
+                            :custom-encoding (caddr link))
+                         (agent-shell-elicitation--assoc-put
+                          folded :custom-encoding (caddr link))))
+                   field)))
              fields)))
 
 (cl-defun agent-shell-elicitation--parse-schema (&key requested-schema)
@@ -340,6 +396,7 @@ Each descriptor is an alist:
    (:default . nil)
    (:custom-answer-for . nil)
    (:custom-key . nil)
+   (:custom-encoding . nil)
    (:folded-into . nil))
 
 `:custom-answer-for' through `:folded-into' carry the free-text
@@ -354,7 +411,8 @@ For example:
   => (((:key . \"note\") (:type . string) (:raw-type . \"string\")
        (:title . nil) (:description . nil) (:required . t)
        (:options . nil) (:default . nil) (:custom-answer-for . nil)
-       (:custom-key . nil) (:folded-into . nil)))"
+       (:custom-key . nil) (:custom-encoding . nil)
+       (:folded-into . nil)))"
   (let ((required (append (map-elt requested-schema 'required) nil)))
     (agent-shell-elicitation--link-custom-answers
      (seq-map (lambda (property)
@@ -457,13 +515,12 @@ A typed answer to a single-select replaces the pick, matching how such
 a question reads: one choice, of which \"my own\" is one.
 
 A typed answer to a multi-select joins the ticks instead, because
-ticking boxes and adding one of your own is a single answer.  It has to
-travel as one string: agents bridging their ask-the-user tool onto
-elicitation read the companion first and return early, so a response
-carrying both loses the ticks -- verified against the Claude adapter,
-which reported back only the typed word.  Comma-joined is the shape
-that adapter builds from an array of ticks on its own, so the model
-sees no difference."
+ticking boxes and adding one of your own is a single answer.  How that
+travels depends on the bridge: Claude reads the companion first and
+takes its one string, so the ticks are comma-joined into it; OpenCode
+reads the ticks from the main field and appends the typed text itself,
+so both fields go out separately.  An `:extra' entry carries anything
+that has to travel alongside the companion."
   (let ((type (map-elt field :type))
         (value (map-elt values (map-elt field :key)))
         (custom (map-elt values (map-elt field :custom-key))))
@@ -476,13 +533,23 @@ sees no difference."
               (cons :value value)
               (cons :display (agent-shell-elicitation--render-value field value)))))
      ((agent-shell-elicitation--value-present-p 'string custom)
-      (let ((answer (if (and (eq type 'multi-select) value)
-                        (string-join (append value (list custom)) ", ")
-                      custom)))
+      (let* ((ticked (and (eq type 'multi-select) value))
+             (display (if ticked
+                          (string-join (append value (list custom)) ", ")
+                        custom))
+             ;; Claude's bridge returns the companion first, so the ticks
+             ;; have to ride inside it.  OpenCode appends the companion to
+             ;; the array it reads from the main field, so keep the typed
+             ;; text on its own and send the ticks separately.
+             (opencode (eq (map-elt field :custom-encoding) 'opencode)))
         (list (cons :key (map-elt field :custom-key))
               (cons :type 'string)
-              (cons :value answer)
-              (cons :display answer))))
+              (cons :value (if (and ticked (not opencode)) display custom))
+              (cons :display display)
+              (cons :extra (when (and ticked opencode)
+                             (list (list :key (map-elt field :key)
+                                         :type type
+                                         :value value)))))))
      ((agent-shell-elicitation--value-present-p type value)
       (list (cons :key (map-elt field :key))
             (cons :type type)
@@ -502,8 +569,9 @@ Fields with no value are omitted rather than sent as null, and so are
 fields whose type this client could not render.  Returns nil when
 nothing was answered, which serializes as an empty JSON object.
 
-A select and its free-text companion contribute one entry between them,
-see `agent-shell-elicitation--field-answer'.
+A select and its free-text companion usually contribute one entry
+between them; OpenCode's multi-select needs a second entry for the
+ticks, see `agent-shell-elicitation--field-answer'.
 
 For example:
 
@@ -518,7 +586,13 @@ For example:
                             (list (cons (intern (map-elt answer :key))
                                         (agent-shell-elicitation--encode-value
                                          (map-elt answer :type)
-                                         (map-elt answer :value)))))
+                                         (map-elt answer :value))))
+                            (seq-map (lambda (extra)
+                                       (cons (intern (map-elt extra :key))
+                                             (agent-shell-elicitation--encode-value
+                                              (map-elt extra :type)
+                                              (map-elt extra :value))))
+                                     (map-elt answer :extra)))
                   content))
               (agent-shell-elicitation--answerable fields) nil))
 
