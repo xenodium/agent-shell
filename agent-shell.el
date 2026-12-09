@@ -69,6 +69,7 @@
 (require 'agent-shell-chat-mode)
 (require 'agent-shell-codebuddy)
 (require 'agent-shell-cline)
+(require 'agent-shell-command-code)
 (require 'agent-shell-completion)
 (require 'agent-shell-config)
 (require 'agent-shell-cursor)
@@ -906,6 +907,7 @@ example filtering them.  See `agent-shell-agent-configs'."
         #'agent-shell-anthropic-make-claude-code-config
         #'agent-shell-codebuddy-make-agent-config
         #'agent-shell-cline-make-agent-config
+        #'agent-shell-command-code-make-agent-config
         #'agent-shell-openai-make-codex-config
         #'agent-shell-cursor-make-agent-config
         #'agent-shell-deepseek-make-agent-config

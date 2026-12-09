@@ -19,13 +19,14 @@ Thank you!
 
 =agent-shell= brings your favorite AI agents to [[https://www.gnu.org/software/emacs/][Emacs]], keeping you at home: familiar buffers and bindings, no terminal emulation. All powered by ACP, the [[https://agentclientprotocol.com][Agent Client Protocol]].
 
-Works with 25 agents today, and any other that speaks ACP:
+Works with 26 agents today, and any other that speaks ACP:
 
 - [[https://antigravity.google/docs/ide/extensions][Antigravity]] (Google)
 - [[https://docs.augmentcode.com/cli/overview][Auggie]]
 - [[https://code.claude.com/docs/en/overview][Claude Agent]] (Anthropic)
 - [[https://docs.cline.bot/usage/acp][Cline]]
 - [[https://www.codebuddy.ai][CodeBuddy]]
+- [[https://commandcode.ai][Command Code]]
 - [[https://github.com/agentclientprotocol/codex-acp][Codex]] (OpenAI)
 - [[https://cursor.com/docs/cli][Cursor]]
 - [[https://github.com/deepseek-ai/deepseek-harness][DeepSeek Harness]]
@@ -382,6 +383,22 @@ ollama pull qwen2.5:7b
 If you are behind a network proxy, ~ollama pull~ will timeout. You then need to add proxy settings inside ~/etc/systemd/system/ollama.service~
 
 See https://ollama.com/ for details
+
+*** Command Code
+
+For [[https://commandcode.ai][Command Code]], install with:
+
+#+begin_src bash
+npm install -g command-code
+#+end_src
+
+The =acp= subcommand is recent, so update Command Code if =command-code acp= is not available. Sign in once with =cmd login= outside Emacs. The ACP session reuses that account, so =agent-shell= sends no authentication request.
+
+=agent-shell= launches =command-code acp=. The full binary name is the same on every platform. The short alias is =cmd= on macOS, Linux and WSL, and =cmdc= on native Windows, where =cmd= is the system shell. Set =agent-shell-command-code-acp-command= to use a short alias.
+
+ACP must be enabled in Command Code: remove =acp= from =mods.disabled= in your settings. See https://commandcode.ai/docs/acp for details.
+
+Each Command Code ACP process serves one project directory, matching one =agent-shell= buffer. Command Code reads and writes files through its own permission engine, so the agent sees files on disk, not unsaved Emacs buffers.
 
 ** Installation
 
@@ -811,7 +828,7 @@ Huge thanks for /gdindi/ for finding and and describing this in https://github.c
 
 *** Customizing Available Agents
 
-By default, =agent-shell= includes configurations for all supported agents (Claude Agent, Gemini CLI, Codex, Goose, Grok Build, Cursor, CodeBuddy, Qwen Code, and Auggie). You can customize which agents are available through the =agent-shell-agent-configs= variable.
+By default, =agent-shell= includes configurations for all supported agents (Claude Agent, Gemini CLI, Codex, Goose, Grok Build, Cursor, CodeBuddy, Command Code, Qwen Code, and Auggie). You can customize which agents are available through the =agent-shell-agent-configs= variable.
 
 *** Handling provider notifications
 
@@ -896,6 +913,7 @@ Start a specific agent shell session directly:
 - =M-x agent-shell-anthropic-start-claude-code= - Start a Claude Agent session
 - =M-x agent-shell-auggie-start-agent= - Start an Auggie agent session
 - =M-x agent-shell-codebuddy-start-agent= - Start a CodeBuddy agent session
+- =M-x agent-shell-command-code-start-agent= - Start a Command Code agent session
 - =M-x agent-shell-openai-start-codex= - Start a Codex agent session
 - =M-x agent-shell-google-start-gemini= - Start a Gemini agent session
 - =M-x agent-shell-goose-start-agent= - Start a Goose agent session
@@ -1223,6 +1241,11 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-clipboard-image-handlers            | Handlers for saving clipboard images to a file.                                 |
 | agent-shell-codebuddy-acp-command               | Command and parameters for the CodeBuddy agent client.                          |
 | agent-shell-codebuddy-environment               | Environment variables for the CodeBuddy agent client.                           |
+| agent-shell-command-code-acp-command            | Command and parameters for the Command Code ACP server.                         |
+| agent-shell-command-code-default-config-options | Default Command Code config options, applied at session start.                  |
+| agent-shell-command-code-default-model-id       | Default Command Code model ID.                                                  |
+| agent-shell-command-code-default-session-mode-id | Default Command Code session mode ID.                                          |
+| agent-shell-command-code-environment            | Environment variables for the Command Code ACP server.                          |
 | agent-shell-command-completion-enabled          | Non-nil pops agent command completion as / is typed.                            |
 | agent-shell-command-prefix                      | Prefix to apply when executing agent commands and shell commands.               |
 | agent-shell-completion-mode-hook                | Hook run after entering or leaving ‘agent-shell-completion-mode’.               |
@@ -1428,6 +1451,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-chat-mode                                   | Toggle chat-style `Me'/agent labels in the current `agent-shell' buffer.       |
 |                                                       | agent-shell-cline-start-agent                           | Start an interactive Cline agent shell.                                        |
 |                                                       | agent-shell-codebuddy-start-agent                       | Start an interactive CodeBuddy agent shell.                                    |
+|                                                       | agent-shell-command-code-start-agent                  | Start an interactive Command Code agent shell.                                 |
 |                                                       | agent-shell-completion-mode                             | Toggle popping completion as @ or / are typed.                                 |
 |                                                       | agent-shell-copy-as-markdown                            | Copy the region between BEG and END to the kill ring as markdown.              |
 |                                                       | agent-shell-copy-last-output                            | Copy the last agent output to the kill ring.                                   |
@@ -1672,6 +1696,7 @@ If you're able to determine the agent is missing a feature (or a bug is present)
 - [[https://github.com/google-gemini/gemini-cli][Gemini CLI]].
 - [[https://block.github.io/goose/docs/getting-started/installation][Goose]].
 - [[https://github.com/QwenLM/qwen-code][Qwen Code]].
+- [[https://github.com/CommandCodeAI/command-code][Command Code]].
 
 *** =agent-shell= issues or feature requests
 
