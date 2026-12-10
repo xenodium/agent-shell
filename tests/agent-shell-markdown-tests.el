@@ -4218,6 +4218,27 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
     (should (eq (char-after) ?2))
     (should-error (agent-shell-markdown-table-next-cell) :type 'user-error)))
 
+(ert-deftest agent-shell-markdown-table-cell-at-point-returns-whole-cell ()
+  ;; A wrapped cell yields its whole text from any of its lines, padding
+  ;; included, and borders yield nothing.
+  (let ((agent-shell-markdown-table-max-width-fraction 1.0))
+    (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+               (lambda (&optional _window) 30)))
+      (with-temp-buffer
+        (insert "| A | B |
+|---|---|
+| **short** | this is a much longer description |
+")
+        (agent-shell-markdown-replace-markup)
+        (goto-char (point-min))
+        (search-forward "short")
+        (should (equal (agent-shell-markdown-table-cell-at-point) "short"))
+        (search-forward "description")
+        (should (equal (agent-shell-markdown-table-cell-at-point)
+                       "this is a much longer description"))
+        (end-of-line)
+        (should-not (agent-shell-markdown-table-cell-at-point (1- (point))))))))
+
 (ert-deftest agent-shell-markdown-table-previous-cell-walks-cells-in-reverse ()
   (with-temp-buffer
     (insert "| A | B |

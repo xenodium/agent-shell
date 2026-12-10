@@ -6170,6 +6170,46 @@ ran in, and :inserted, the shell buffer the image was inserted into."
       (should (eq (map-elt buffers :dot-subdir) (map-elt buffers :shell)))
       (should (eq (map-elt buffers :inserted) (map-elt buffers :shell))))))
 
+(ert-deftest agent-shell-copy-dwim-copies-element-or-region-test ()
+  (with-temp-buffer
+    (insert "| A | B |
+|---|---|
+| 1 | [docs](https://example.com) |
+
+> quoted
+
+plain text
+")
+    (agent-shell-markdown-replace-markup)
+    (let ((kill-ring nil)
+          (messages nil))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (push (apply #'format format-string args) messages))))
+        (goto-char (point-min))
+        (search-forward "1")
+        (agent-shell-copy-dwim)
+        (should (equal (current-kill 0) "1"))
+        (should (equal (car messages) "Table cell copied"))
+        ;; A link inside a cell copies its URL rather than the cell.
+        (search-forward "docs")
+        (backward-char)
+        (agent-shell-copy-dwim)
+        (should (equal (current-kill 0) "https://example.com"))
+        (should (equal (car messages) "Link copied: https://example.com"))
+        (search-forward "quoted")
+        (agent-shell-copy-dwim)
+        (should (equal (current-kill 0) "quoted"))
+        (should (equal (car messages) "Blockquote copied")))
+      ;; An active region wins over the element at point.
+      (let ((transient-mark-mode t))
+        (goto-char (point-min))
+        (search-forward "plain")
+        (set-mark (match-beginning 0))
+        (activate-mark)
+        (agent-shell-copy-dwim)
+        (should (equal (current-kill 0) "plain"))))))
+
 (ert-deftest agent-shell-yank-dwim-resolves-directory-in-shell-test ()
   "Yanking an image from a viewport uses its shell's image directory."
   (let ((buffers (agent-shell-test--image-command-buffers

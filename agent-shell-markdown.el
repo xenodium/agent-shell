@@ -1975,7 +1975,7 @@ Signals a `user-error' when point is not in a rendered blockquote."
   (if-let* ((text (agent-shell-markdown-blockquote-at-point pos)))
       (progn
         (kill-new text)
-        (message "Copied quote"))
+        (message "Blockquote copied"))
     (user-error "No blockquote at point")))
 
 (cl-defun agent-shell-markdown--style-blockquotes (&key avoid-ranges complete)
@@ -2216,7 +2216,7 @@ with `emacs-lisp-mode' face properties on the body and a
                                                     start
                                                     'agent-shell-markdown-source-block-body)))
                                     (kill-new (buffer-substring-no-properties start end))
-                                    (message "Copied"))))
+                                    (message "Code block copied"))))
                    (label-map (agent-shell-markdown--make-ret-binding-map
                                kill-action))
                    (vpad-line (propertize "\n"
@@ -3919,7 +3919,11 @@ for pixel-accurate padding of non-ASCII content.
 Each cell on the first physical line of a wrapped row carries
 `agent-shell-markdown-table-cell-start' on its leading padding char so
 `agent-shell-markdown-table-next-cell' / `-previous-cell' can navigate
-logical rows (skipping the visual continuation lines)."
+logical rows (skipping the visual continuation lines).
+
+Every physical line of a cell, padding included, carries the cell's
+whole text on `agent-shell-markdown-table-cell', which
+`agent-shell-markdown-table-cell-at-point' reads."
   (let* ((pipe (if agent-shell-markdown-table-use-unicode-borders "│" "|"))
          (styled-pipe (propertize pipe 'face 'agent-shell-markdown-table-border))
          (wrapped (seq-mapn
@@ -3947,7 +3951,7 @@ logical rows (skipping the visual continuation lines)."
     (dotimes (line-idx max-lines)
       (let ((parts '()))
         (seq-mapn
-         (lambda (cell-lines width force-pixel)
+         (lambda (cell cell-lines width force-pixel)
            (let* ((line (if (< line-idx (length cell-lines))
                             (nth line-idx cell-lines)
                           ""))
@@ -3966,6 +3970,10 @@ logical rows (skipping the visual continuation lines)."
                                   " ")))
              (when row-face
                (add-face-text-property 0 (length padded) row-face t padded))
+             (put-text-property 0 (length padded)
+                                'agent-shell-markdown-table-cell
+                                (substring-no-properties cell)
+                                padded)
              ;; Mark first physical line of each cell as navigable —
              ;; continuation lines of a wrapped row aren't standalone
              ;; cells.  Tag the first content char (index 1, past the
@@ -3974,7 +3982,7 @@ logical rows (skipping the visual continuation lines)."
              (when (and (zerop line-idx) (> (length padded) 1))
                (put-text-property 1 2 'agent-shell-markdown-table-cell-start t padded))
              (push padded parts)))
-         wrapped col-widths force-pixel-flags)
+         processed-cells wrapped col-widths force-pixel-flags)
         (push (concat styled-pipe
                       (string-join (nreverse parts) styled-pipe)
                       styled-pipe)
@@ -5071,6 +5079,37 @@ Inverse of `agent-shell-markdown-table-next-cell'."
                   agent-shell-viewport-view-mode))
   (interactive)
   (agent-shell-markdown-table--move-cell :backward))
+
+(defun agent-shell-markdown-table-cell-at-point (&optional pos)
+  "Return the text of the rendered table cell at POS (or point), or nil.
+
+That's the cell's rendered text, whole even when it wraps over several
+lines.  Returns nil when POS is not in a table cell, a border for
+example.
+
+For example, with point anywhere in the wrapped `this is a much'
+cell of:
+
+  │ A     │ B              │
+  ├───────┼────────────────┤
+  │ short │ this is a much │
+  │       │ longer text    │
+
+returns \"this is a much longer text\"."
+  (get-text-property (or pos (point)) 'agent-shell-markdown-table-cell))
+
+(defun agent-shell-markdown-copy-table-cell-at-point (&optional pos)
+  "Copy the text of the table cell at POS (or point) to the kill ring.
+Copies it as `agent-shell-markdown-table-cell-at-point' returns it.
+Signals a `user-error' when point is not in a rendered table cell."
+  (declare (modes agent-shell-mode
+                  agent-shell-viewport-view-mode))
+  (interactive)
+  (if-let* ((text (agent-shell-markdown-table-cell-at-point pos)))
+      (progn
+        (kill-new text)
+        (message "Table cell copied"))
+    (user-error "No table cell at point")))
 
 (defun agent-shell-markdown-table--move-cell (direction)
   "Move point to the next or previous cell in the table at point.

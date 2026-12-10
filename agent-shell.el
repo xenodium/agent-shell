@@ -2681,7 +2681,7 @@ behind.  Signals a `user-error' when point is not on a link."
   (if-let* ((url (agent-shell-markdown-link-url-at-point pos)))
       (progn
         (kill-new url)
-        (message "Copied URL: %s" url))
+        (message "Link copied: %s" url))
     (user-error "No link at point")))
 
 (defun agent-shell-copy-source-block-at-point (&optional pos)
@@ -2695,8 +2695,40 @@ Copies the code without its fences or language label.  Signals a
   (if-let* ((body (agent-shell-markdown-source-block-at-point pos)))
       (progn
         (kill-new body)
-        (message "Copied code block"))
+        (message "Code block copied"))
     (user-error "No code block at point")))
+
+(defun agent-shell-copy-dwim ()
+  "Copy the region, or the rendered markdown element at point.
+
+With an active region, runs `kill-ring-save'.  Otherwise copies the
+innermost element at point, checked in this order:
+
+  - Link: see `agent-shell-copy-link-url-at-point'.
+  - Table cell: see `agent-shell-markdown-copy-table-cell-at-point'.
+  - Code block body: see `agent-shell-copy-source-block-at-point'.
+  - Blockquote: see `agent-shell-markdown-copy-blockquote-at-point'.
+
+Falls back to `kill-ring-save' when point is on none of them.
+
+For example, with point on \"docs\" in a table cell rendered from
+\"[docs](https://example.com)\", copies \"https://example.com\"."
+  (declare (modes agent-shell-mode
+                  agent-shell-viewport-view-mode))
+  (interactive)
+  (cond
+   ((region-active-p)
+    (call-interactively #'kill-ring-save))
+   ((agent-shell-markdown-link-url-at-point)
+    (agent-shell-copy-link-url-at-point))
+   ((agent-shell-markdown-table-cell-at-point)
+    (agent-shell-markdown-copy-table-cell-at-point))
+   ((agent-shell-markdown-source-block-at-point)
+    (agent-shell-copy-source-block-at-point))
+   ((agent-shell-markdown-blockquote-at-point)
+    (agent-shell-markdown-copy-blockquote-at-point))
+   (t
+    (call-interactively #'kill-ring-save))))
 
 (cl-defun agent-shell--permission-pending-p (&key shell-buffer tool-call-id)
   "Return non-nil if a permission request is pending.
@@ -2929,6 +2961,7 @@ mouse selection or a kill where mark > point) is normalized."
   "C-c C-o" #'agent-shell-other-buffer
   "C-c C-s" #'agent-shell-set-session-config-option
   "<remap> <yank>" #'agent-shell-yank-dwim
+  "<remap> <kill-ring-save>" #'agent-shell-copy-dwim
   "<remap> <comint-send-input>" #'agent-shell-submit
   ;; No equivalent in comint, bind explicitly.
   "M-RET" #'agent-shell-submit-override

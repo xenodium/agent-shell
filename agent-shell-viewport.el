@@ -87,6 +87,7 @@
 (declare-function agent-shell--render-markdown "agent-shell")
 (declare-function agent-shell-completion--setup "agent-shell-completion")
 (declare-function agent-shell-yank-dwim "agent-shell")
+(declare-function agent-shell-copy-dwim "agent-shell")
 
 (defvar-local agent-shell-viewport--clean-up t)
 
@@ -1429,6 +1430,7 @@ VIEWPORT-BUFFER is the viewport buffer to check."
     (define-key map (kbd "-") #'agent-shell-markdown-image-scale-decrease)
     (define-key map (kbd "0") #'agent-shell-markdown-image-scale-reset)
     (define-key map (kbd "q") #'bury-buffer)
+    (define-key map [remap kill-ring-save] #'agent-shell-copy-dwim)
     (define-key map (kbd "C-<tab>") #'agent-shell-viewport-cycle-session-mode)
     (define-key map (kbd "v") #'agent-shell-viewport-set-session-model)
     (define-key map (kbd "m") #'agent-shell-viewport-reply-more)
