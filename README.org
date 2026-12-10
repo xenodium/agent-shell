@@ -1492,7 +1492,6 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-list-edit-dedent-line                       | De-indent the current list item.                                               |
 |                                                       | agent-shell-list-edit-indent-line                       | Indent the current list item.                                                  |
 |                                                       | agent-shell-list-edit-mode                              | Minor mode for editing markdown-style lists.                                   |
-|                                                       | agent-shell-list-edit-newline                           | Insert a newline, continuing the current list item if applicable.              |
 |                                                       | agent-shell-markdown-copy-blockquote-at-point           | Copy the markdown quoted by the blockquote at POS (or point) to the kill ring. |
 |                                                       | agent-shell-markdown-image-scale-decrease               | Narrow the image at point, or every image in the buffer, by one step.          |
 |                                                       | agent-shell-markdown-image-scale-increase               | Widen the image at point, or every image in the buffer, by one step.           |

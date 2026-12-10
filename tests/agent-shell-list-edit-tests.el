@@ -30,6 +30,11 @@ point location.  For example, INPUT \"- foo|\" places point after
     (insert "|")
     (buffer-string)))
 
+(defun agent-shell-list-edit-tests--type-newline ()
+  "Type a newline with `agent-shell-list-edit-mode' enabled."
+  (agent-shell-list-edit-mode +1)
+  (call-interactively #'newline))
+
 (ert-deftest agent-shell-list-edit--at-item-recognizes-bullet ()
   (with-temp-buffer
     (insert "- hello")
@@ -72,47 +77,66 @@ point location.  For example, INPUT \"- foo|\" places point after
     (goto-char (point-min))
     (should-not (agent-shell-list-edit--at-item))))
 
-(ert-deftest agent-shell-list-edit-newline-continues-bullet ()
+(ert-deftest agent-shell-list-edit-mode-newline-continues-bullet ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "- foo|"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "- foo\n- |")))
 
-(ert-deftest agent-shell-list-edit-newline-preserves-indent-and-marker ()
+(ert-deftest agent-shell-list-edit-mode-newline-preserves-indent-and-marker ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "  + foo|"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "  + foo\n  + |")))
 
-(ert-deftest agent-shell-list-edit-newline-increments-numbered ()
+(ert-deftest agent-shell-list-edit-mode-newline-increments-numbered ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "1. one|"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "1. one\n2. |")))
 
-(ert-deftest agent-shell-list-edit-newline-empty-bullet-breaks-out ()
+(ert-deftest agent-shell-list-edit-mode-newline-empty-bullet-breaks-out ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "- foo\n- |"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "- foo\n\n|")))
 
-(ert-deftest agent-shell-list-edit-newline-empty-indented-bullet-breaks-out ()
+(ert-deftest agent-shell-list-edit-mode-newline-empty-indented-bullet-breaks-out ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "  - |"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "\n|")))
 
-(ert-deftest agent-shell-list-edit-newline-plain-line-just-newlines ()
+(ert-deftest agent-shell-list-edit-mode-newline-plain-line-just-newlines ()
   (should (equal
            (agent-shell-list-edit-tests--run
             "prose|"
-            #'agent-shell-list-edit-newline)
+            #'agent-shell-list-edit-tests--type-newline)
            "prose\n|")))
+
+(ert-deftest agent-shell-list-edit-mode-newline-continues-on-c-j ()
+  ;; C-j runs `electric-newline-and-maybe-indent', not `newline'.
+  (should (equal
+           (agent-shell-list-edit-tests--run
+            "- foo|"
+            (lambda ()
+              (agent-shell-list-edit-mode +1)
+              (call-interactively #'electric-newline-and-maybe-indent)))
+           "- foo\n- |")))
+
+(ert-deftest agent-shell-list-edit-mode-ignores-inserted-newlines ()
+  (should (equal
+           (agent-shell-list-edit-tests--run
+            "- foo|"
+            (lambda ()
+              (agent-shell-list-edit-mode +1)
+              (insert "\n")))
+           "- foo\n|")))
 
 (ert-deftest agent-shell-list-edit-indent-line-indents-bullet ()
   (should (equal
