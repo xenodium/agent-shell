@@ -81,6 +81,20 @@ pays for it on each insertion (see PR #897)."
       (should (equal "  " (get-text-property i 'line-prefix out)))
       (should (equal "  " (get-text-property i 'wrap-prefix out))))))
 
+(ert-deftest agent-shell-ui-indent-text-nests-marked-prefixes ()
+  "Text marked `agent-shell-ui-nested-prefix' keeps its prefixes, indented.
+
+Anything else has its prefixes replaced, as before."
+  (let* ((input (concat "plain\n"
+                        (propertize "own\n" 'line-prefix "    " 'wrap-prefix "      "
+                                    'agent-shell-ui-nested-prefix t)
+                        (propertize "unmarked" 'line-prefix "    ")))
+         (out (agent-shell-ui--indent-text input "  ")))
+    (should (equal (get-text-property 0 'line-prefix out) "  "))
+    (should (equal (get-text-property 6 'line-prefix out) "      "))
+    (should (equal (get-text-property 6 'wrap-prefix out) "        "))
+    (should (equal (get-text-property 10 'line-prefix out) "  "))))
+
 
 (defun agent-shell-ui-tests--make-buffer-with-fragments (fragments)
   "Create a temp buffer with FRAGMENTS inserted.

@@ -1472,7 +1472,6 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-elicitation-jump-to-latest-form             | Jump to the top of the latest elicitation form.                                |
 |                                                       | agent-shell-elicitation-next-field                      | Jump to the next elicitation form control.                                     |
 |                                                       | agent-shell-elicitation-previous-field                  | Jump to the previous elicitation form control.                                 |
-|                                                       | agent-shell-elicitation-toggle-preview                  | Open or close the preview of the option at point.                              |
 |                                                       | agent-shell-fork                                        | Fork the current session into a new shell.                                     |
 |                                                       | agent-shell-github-start-copilot                        | Start an interactive GitHub Copilot agent shell.                               |
 |                                                       | agent-shell-google-start-gemini                         | Start an interactive Gemini CLI agent shell.                                   |

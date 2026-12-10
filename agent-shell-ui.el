@@ -1617,13 +1617,32 @@ on a pre-rendered diff) are preserved on every char — the previous
 split-and-rejoin reconstructed the inter-line `\\n's as bare strings,
 which broke contiguous property ranges and made the markdown
 renderer's avoid-range checks miss header / blockquote matches
-that span a line break."
+that span a line break.
+
+Text that lays itself out with its own `line-prefix' or `wrap-prefix'
+can mark those chars with a non-nil `agent-shell-ui-nested-prefix', and
+their prefixes are then kept with the indent put in front, rather than
+replaced by it.  An elicitation form does, for an option's preview drawn
+as a code block, and for long lines that wrap under their own text."
   (when text
     (let ((indent (or indent-string "  "))
           (copy (copy-sequence text)))
-      (add-text-properties 0 (length copy)
-                           `(line-prefix ,indent wrap-prefix ,indent)
-                           copy)
+      (dolist (property '(line-prefix wrap-prefix))
+        (let ((position 0))
+          (while (< position (length copy))
+            (let ((next (min (or (next-single-property-change
+                                  position property copy)
+                                 (length copy))
+                             (or (next-single-property-change
+                                  position 'agent-shell-ui-nested-prefix copy)
+                                 (length copy))))
+                  (own (and (get-text-property
+                             position 'agent-shell-ui-nested-prefix copy)
+                            (get-text-property position property copy))))
+              (put-text-property position next property
+                                 (if own (concat indent own) indent)
+                                 copy)
+              (setq position next)))))
       copy)))
 
 (defun agent-shell-ui--next-visible-navigatable ()

@@ -75,6 +75,7 @@
 (declare-function agent-shell--emit-event "agent-shell")
 (declare-function agent-shell--state "agent-shell")
 (declare-function agent-shell--update-fragment "agent-shell")
+(declare-function agent-shell-markdown-convert "agent-shell-markdown")
 (declare-function agent-shell-interrupt "agent-shell")
 (declare-function agent-shell-viewport--buffer "agent-shell-viewport")
 (declare-function agent-shell-viewport--shell-buffer "agent-shell-viewport")
@@ -270,10 +271,13 @@ Agents bridging an ask-the-user tool onto elicitation send a select
 field and a free-text \"Other\" field per question, and mark the second
 as belonging to the first.  The key is deliberately un-namespaced so the
 same marker is recognisable across Claude, Codex and any other bridge.
+claude-agent-acp now sends it to JetBrains AIR only, so
+`agent-shell-elicitation--link-custom-answers' also recognises its
+companions by name.
 
 Unlike agent-namespaced `_meta' decoration, acting on this is what makes
-the form readable: rendered as two independent fields, one question
-looks like two, and a user can answer it twice in contradictory ways.")
+the form readable: rendered as a field of its own, the companion reads
+as a second question rather than as part of the one it answers.")
 
 (defun agent-shell-elicitation--custom-answer-for (schema)
   "Return the field key SCHEMA declares itself the free-text companion of.
@@ -284,14 +288,33 @@ Returns nil for an ordinary field.  See
                                agent-shell-elicitation--custom-answer-meta-key
                                'questionId)))
 
-(defun agent-shell-elicitation--link-custom-answers (fields)
+(defun agent-shell-elicitation--custom-suffix-parent (key)
+  "Return the select key KEY names as a `<key>_custom' companion, or nil.
+
+For example:
+
+  (agent-shell-elicitation--custom-suffix-parent \"question_0_custom\")
+  => \"question_0\""
+  (when (and (stringp key) (string-suffix-p "_custom" key))
+    (string-remove-suffix "_custom" key)))
+
+(defun agent-shell-elicitation--link-custom-answers (fields &optional infer-by-name)
   "Fold each free-text companion in FIELDS into the select it answers for.
 
 The select gains `:custom-key', naming the companion; the companion gains
 `:folded-into', naming the select.  The renderer then offers the companion
-as one more option of that select rather than as a field of its own, so
-picking an option and typing an answer are alternatives rather than both
-being answerable at once.
+as a checkbox under that select rather than as a field of its own.  The
+two still answer independently, each under its own key: the agent
+decides how a pick and typed text combine.
+
+A companion is found by its `_meta' marker (see
+`agent-shell-elicitation--custom-answer-meta-key') or, with
+INFER-BY-NAME, by name: a text field keyed `<key>_custom' answers for
+the select keyed `<key>'.  claude-agent-acp names its \"Other\" fields
+that way but only sends the marker to JetBrains AIR.  Pass INFER-BY-NAME
+only for forms known to come from an ask-the-user tool, where that
+naming is the bridge's own, so a server's field that merely happens to
+end in `_custom' is never taken for a companion.
 
 A companion whose named field is missing, or is not a select, is left
 alone and renders as the ordinary text field it is.
@@ -303,7 +326,10 @@ For example, given a select `question_0' and a companion naming it:
   (let ((links (seq-keep
                 (lambda (field)
                   (when-let* (((eq (map-elt field :type) 'string))
-                              (parent-key (map-elt field :custom-answer-for))
+                              (parent-key (or (map-elt field :custom-answer-for)
+                                              (when infer-by-name
+                                                (agent-shell-elicitation--custom-suffix-parent
+                                                 (map-elt field :key)))))
                               (parent (seq-find (lambda (each)
                                                   (equal (map-elt each :key) parent-key))
                                                 fields))
@@ -320,8 +346,11 @@ For example, given a select `question_0' and a companion naming it:
                      (t field)))
              fields)))
 
-(cl-defun agent-shell-elicitation--parse-schema (&key requested-schema)
+(cl-defun agent-shell-elicitation--parse-schema (&key requested-schema infer-custom-by-name)
   "Return REQUESTED-SCHEMA's fields as an ordered list of descriptors.
+
+INFER-CUSTOM-BY-NAME is passed on to
+`agent-shell-elicitation--link-custom-answers'.
 
 REQUESTED-SCHEMA is an ACP `ElicitationSchema': an object schema whose
 `properties' are the form's fields and whose `required' array names the
@@ -370,7 +399,8 @@ For example:
                                         type (cdr property)))
                         (cons :custom-answer-for
                               (agent-shell-elicitation--custom-answer-for (cdr property))))))
-              (map-elt requested-schema 'properties)))))
+              (map-elt requested-schema 'properties))
+     infer-custom-by-name)))
 
 (defun agent-shell-elicitation--initial-values (fields)
   "Return the starting value alist for FIELDS, seeded from their defaults.
@@ -445,49 +475,55 @@ from no default at all, and such a checkbox is treated as having none."
 (cl-defun agent-shell-elicitation--field-answer (&key field values)
   "Return what FIELD answers given VALUES, or nil when it answers nothing.
 
-Resolves a select and its free-text companion into the one answer they
-jointly make, since only one of the two can carry it:
+A select and its free-text companion answer independently: each sends
+its own value under its own key, and the agent decides how the two
+combine.  So the answer lists every wire entry it makes, alongside one
+line for a settled form to show:
 
-  ((:key . \"question_0_custom\")  ; the field it is sent under
-   (:type . string)                ; how to encode it
-   (:value . \"Red, teal\")         ; what goes on the wire
-   (:display . \"Red, teal\"))      ; what a settled form shows
+  ((:entries . (((:key . \"question_0\") (:type . single-select)
+                 (:value . \"Red\"))
+                ((:key . \"question_0_custom\") (:type . string)
+                 (:value . \"warm, please\"))))
+   (:display . \"Red (note: warm, please)\"))
 
-A typed answer to a single-select replaces the pick, matching how such
-a question reads: one choice, of which \"my own\" is one.
-
-A typed answer to a multi-select joins the ticks instead, because
-ticking boxes and adding one of your own is a single answer.  It has to
-travel as one string: agents bridging their ask-the-user tool onto
-elicitation read the companion first and return early, so a response
-carrying both loses the ticks -- verified against the Claude adapter,
-which reported back only the typed word.  Comma-joined is the shape
-that adapter builds from an array of ticks on its own, so the model
-sees no difference."
-  (let ((type (map-elt field :type))
-        (value (map-elt values (map-elt field :key)))
-        (custom (map-elt values (map-elt field :custom-key))))
-    (cond
-     ((eq type 'unsupported) nil)
-     ((eq type 'boolean)
-      (when (agent-shell-elicitation--checkbox-answers-p field value)
-        (list (cons :key (map-elt field :key))
-              (cons :type 'boolean)
-              (cons :value value)
-              (cons :display (agent-shell-elicitation--render-value field value)))))
-     ((agent-shell-elicitation--value-present-p 'string custom)
-      (let ((answer (if (and (eq type 'multi-select) value)
-                        (string-join (append value (list custom)) ", ")
-                      custom)))
-        (list (cons :key (map-elt field :custom-key))
-              (cons :type 'string)
-              (cons :value answer)
-              (cons :display answer))))
-     ((agent-shell-elicitation--value-present-p type value)
-      (list (cons :key (map-elt field :key))
-            (cons :type type)
-            (cons :value value)
-            (cons :display (agent-shell-elicitation--render-value field value)))))))
+That is the shape Claude's adapter reads: for a single-select, a pick
+plus text sends the pick as the answer and the text as its note, and
+text alone is the answer; for a multi-select, the text joins the
+ticks as one more item."
+  (let* ((type (map-elt field :type))
+         (value (map-elt values (map-elt field :key)))
+         (custom-key (map-elt field :custom-key))
+         (custom (map-elt values custom-key))
+         (custom-p (and custom-key
+                        (agent-shell-elicitation--value-present-p 'string custom)))
+         (entries
+          (append
+           (cond
+            ((eq type 'unsupported) nil)
+            ((eq type 'boolean)
+             (when (agent-shell-elicitation--checkbox-answers-p field value)
+               (list (list (cons :key (map-elt field :key))
+                           (cons :type 'boolean)
+                           (cons :value value)))))
+            ((agent-shell-elicitation--value-present-p type value)
+             (list (list (cons :key (map-elt field :key))
+                         (cons :type type)
+                         (cons :value value)))))
+           (when custom-p
+             (list (list (cons :key custom-key)
+                         (cons :type 'string)
+                         (cons :value custom)))))))
+    (when entries
+      (let ((shown (when (seq-find (lambda (entry)
+                                     (equal (map-elt entry :key) (map-elt field :key)))
+                                   entries)
+                     (agent-shell-elicitation--render-value field value))))
+        (list (cons :entries entries)
+              (cons :display
+                    (cond ((not custom-p) shown)
+                          ((not shown) custom)
+                          ((eq type 'multi-select) (concat shown ", " custom))
+                          (t (format "%s (note: %s)" shown custom)))))))))
 
 (defun agent-shell-elicitation--answerable (fields)
   "Return FIELDS minus every companion folded into a select.
@@ -502,7 +538,7 @@ Fields with no value are omitted rather than sent as null, and so are
 fields whose type this client could not render.  Returns nil when
 nothing was answered, which serializes as an empty JSON object.
 
-A select and its free-text companion contribute one entry between them,
+A select and its free-text companion each contribute their own entry,
 see `agent-shell-elicitation--field-answer'.
 
 For example:
@@ -512,14 +548,15 @@ For example:
    :values \\='((\"n\" . 2)))
   => ((n . 2))"
   (seq-reduce (lambda (content field)
-                (if-let* ((answer (agent-shell-elicitation--field-answer
-                                   :field field :values values)))
-                    (append content
-                            (list (cons (intern (map-elt answer :key))
-                                        (agent-shell-elicitation--encode-value
-                                         (map-elt answer :type)
-                                         (map-elt answer :value)))))
-                  content))
+                (append content
+                        (seq-map (lambda (entry)
+                                   (cons (intern (map-elt entry :key))
+                                         (agent-shell-elicitation--encode-value
+                                          (map-elt entry :type)
+                                          (map-elt entry :value))))
+                                 (map-elt (agent-shell-elicitation--field-answer
+                                           :field field :values values)
+                                          :entries))))
               (agent-shell-elicitation--answerable fields) nil))
 
 (cl-defun agent-shell-elicitation--make-response (&key request-id action fields values)
@@ -567,15 +604,6 @@ answer, so there is nothing left to look up."
             (seq-remove (lambda (request)
                           (equal (map-elt request :method) "elicitation/create"))
                         (map-elt state :active-requests))))
-
-(defun agent-shell-elicitation--preview-open-p (elicitation key value)
-  "Return non-nil when the preview for KEY's VALUE option is open in ELICITATION.
-
-Kept in the elicitation rather than in the rendered text for the same
-reason field values are: the form is drawn into the shell buffer and the
-viewport buffer both, so text-local state would exist in two copies that
-could disagree."
-  (member (cons key value) (map-elt elicitation :previews)))
 
 (defun agent-shell-elicitation--field (elicitation key)
   "Return ELICITATION's field named KEY, or nil when it has none."
@@ -635,27 +663,6 @@ is read-only.
 Rebind with `define-key' rather than `setq': already rendered forms hold
 on to this keymap object.")
 
-(defvar agent-shell-elicitation-preview-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map agent-shell-elicitation-map)
-    (define-key map (kbd "?") #'agent-shell-elicitation-toggle-preview)
-    map)
-  "Keymap active on a control whose answer carries a preview.
-
-Everything `agent-shell-elicitation-map' binds, plus \\`?' to open the
-preview.  Applied only where there is one to open, so on every other
-control \\`?' is left to whatever the buffer already binds it to -- the
-viewport, for one, opens its help menu with it.
-
-Only \\`?' lives here; RET and the rest are looked up in the parent, so
-rebinding them there still reaches these controls.  That is what
-`agent-shell--make-button' cannot do (see
-`agent-shell-elicitation--box'): it binds RET in the child itself, where
-it shadows the parent.
-
-Rebind with `define-key' rather than `setq': already rendered forms hold
-on to this keymap object.")
-
 (defconst agent-shell-elicitation--indent "    "
   "Indentation shared by every line of a rendered form.")
 
@@ -677,16 +684,16 @@ TEXT.
 HELP is offered as `help-echo', which `display-local-help' reads out, so
 a preview can be read with \\[display-local-help] without expanding it.
 
-The first character carries `agent-shell-elicitation-navigable', which
-is what TAB stops on, putting point at the start of the control where a
-screen reader reads the whole line from.  Pass NAVIGABLE nil for chrome
-that acts but should not be a stop of its own, so a question with a
-preview to open still takes one TAB rather than two.
+One character carries `agent-shell-elicitation-navigable', which is
+what TAB stops on.  By default it is the first, putting point at the
+start of the control where a screen reader reads the whole line from.
+Pass NAVIGABLE as a character offset to stop elsewhere, such as inside
+an option's \"( )\" marker, where the cursor reads as sitting in the box
+it toggles.  Pass NAVIGABLE nil for chrome that acts but should not be a
+stop of its own.
 
 KEYMAP is applied as the `keymap' property and defaults to
-`agent-shell-elicitation-map'.  Pass
-`agent-shell-elicitation-preview-map' for a control that has a preview,
-which is the only place \\`?' should be taken over."
+`agent-shell-elicitation-map'."
   (let ((control (apply #'agent-shell--add-text-properties
                         text
                         (append
@@ -708,7 +715,8 @@ which is the only place \\`?' should be taken over."
                                             hint #'agent-shell-elicitation-act
                                             keymap))))))))))
     (when navigable
-      (put-text-property 0 1 'agent-shell-elicitation-navigable t control))
+      (let ((at (if (natnump navigable) navigable 0)))
+        (put-text-property at (1+ at) 'agent-shell-elicitation-navigable t control)))
     control))
 
 (defun agent-shell-elicitation--box (text)
@@ -772,8 +780,8 @@ Checkboxes for a multi-select, radio buttons otherwise."
         (t "( )")))
 
 (cl-defun agent-shell-elicitation--make-option-line (&key id field value title description
-                                                         action multi selected preview
-                                                         preview-open)
+                                                         action multi selected preview hint
+                                                         (indent agent-shell-elicitation--indent))
   "Return one marked option line of FIELD in elicitation ID.
 
 TITLE and DESCRIPTION label it, VALUE identifies which option it is (nil
@@ -781,59 +789,106 @@ for the free-text companion, which has no option value of its own),
 ACTION is what invoking it does, and MULTI and SELECTED pick the marker.
 
 PREVIEW is the longer form of the answer, when the agent sent one.  It
-hangs off this option rather than becoming a control of its own: the
-disclosure glyph opens it, so the option is still a single TAB stop, and
-`display-local-help' reads the preview out without opening it.
-PREVIEW-OPEN says whether it is currently open."
+shows under the description while the option is SELECTED, drawn as a
+code block the way replies draw one (see
+`agent-shell-elicitation--preview-block').  Nothing in the protocol
+asks for a toggle: the agent describes a preview as shown when its
+option is focused, and picking an option is how a form focuses it.
+Unselected, `display-local-help' still reads it out.
+
+INDENT is the leading whitespace the option sits at, so options can hang
+under their question.  HINT overrides the echoed verb ACTION implies.
+DESCRIPTION is muted with `agent-shell-secondary', leaving the option
+titles to stand out."
   (concat
-   agent-shell-elicitation--indent
+   indent
    (agent-shell-elicitation--make-control
     :text (format "%s %s" (agent-shell-elicitation--marker multi selected) title)
     :id id
     :key (map-elt field :key)
     :value value
     :action action
+    ;; Inside the marker, on the space, `*' or `x' it toggles.
+    :navigable 1
     :help preview
-    :keymap (if preview
-                agent-shell-elicitation-preview-map
-              agent-shell-elicitation-map)
-    :hint (pcase action
-            ('custom "type your own answer")
-            ('toggle "toggle this option")
-            (_ "pick this option")))
-   (when preview
-     ;; The same glyph every fold in the buffer uses, and no navigable
-     ;; property, so TAB passes over it to the next option.
-     (concat " " (agent-shell-elicitation--make-control
-                  :text (if preview-open "▼" "▶")
-                  :id id :key (map-elt field :key) :value value
-                  :action 'preview :navigable nil
-                  :help preview
-                  :keymap agent-shell-elicitation-preview-map
-                  :hint (if preview-open "hide this preview" "show this preview"))))
+    :hint (or hint
+              (pcase action
+                ('custom "type your own answer")
+                ('toggle "toggle this option")
+                (_ "pick this option"))))
    (when description
-     (format "\n%s    %s" agent-shell-elicitation--indent description))
-   (when (and preview preview-open)
-     (concat "\n" (agent-shell-elicitation--indent-block preview)))))
+     (concat "\n" indent "    "
+             (propertize description 'font-lock-face 'agent-shell-secondary)))
+   (when (and preview selected)
+     ;; A blank line above, matching the one the next line leaves below.
+     (concat "\n\n" (agent-shell-elicitation--preview-block
+                     preview (concat indent "    "))))))
 
-(defun agent-shell-elicitation--indent-block (text)
-  "Return TEXT with every line indented to sit under an option."
-  (mapconcat (lambda (line)
-               (concat agent-shell-elicitation--indent "    " line))
-             (split-string text "\n")
-             "\n"))
+(defun agent-shell-elicitation--preview-block (text indent)
+  "Return preview TEXT drawn as a code block, inset by INDENT.
+
+Rendered by `agent-shell-markdown-convert' as an unlabelled fenced
+block, so it reads exactly like code in a reply: tinted padding above
+and below, a \"snippet ⧉\" label that copies it, and a tinted gutter.
+That panel is laid out with `line-prefix' rather than leading spaces,
+so its prefix is widened by INDENT to sit under the option instead of
+at the window's edge, and marked `agent-shell-ui-nested-prefix' so the
+fragment it lands in indents it further rather than replacing it.
+
+The fence is one backtick longer than any run inside TEXT, so a preview
+that is itself markdown stays whole.
+
+The result ends in a newline: the bottom padding line is that newline,
+tinted.
+
+For example:
+
+  (substring-no-properties
+   (agent-shell-elicitation--preview-block \"(+ 1 2)\" \"        \"))
+  => \"\\nsnippet ⧉\\n\\n(+ 1 2)\\n\\n\"
+
+with every line drawn behind the `line-prefix' \"        \" plus two
+tinted columns."
+  (let* ((longest (seq-reduce (lambda (longest run) (max longest (length run)))
+                              (split-string text "[^`]+" t)
+                              0))
+         (fence (make-string (max 3 (1+ longest)) ?`))
+         (block (agent-shell-markdown-convert
+                 (concat fence "\n" (string-trim-right text "\n+") "\n" fence)))
+         (prefix (concat indent
+                         (propertize "  " 'face 'agent-shell-markdown-source-block))))
+    (let ((position 0))
+      (while (< position (length block))
+        (let ((next (or (next-single-property-change position 'line-prefix block)
+                        (length block))))
+          (when (get-text-property position 'line-prefix block)
+            ;; Nested, so the fragment's own indent goes in front of
+            ;; these rather than replacing them (see
+            ;; `agent-shell-ui--indent-text').
+            (add-text-properties position next
+                                 (list 'line-prefix prefix 'wrap-prefix prefix
+                                       'agent-shell-ui-nested-prefix t)
+                                 block))
+          (setq position next))))
+    block))
 
 (cl-defun agent-shell-elicitation--make-select-lines (&key id field value multi custom custom-value
-                                                          elicitation)
+                                                          indent)
   "Return FIELD's option lines for elicitation ID given its current VALUE.
 
 With MULTI, options are checkboxes toggled independently and VALUE is a
 list; otherwise they are radio buttons and VALUE is the single pick.
 
 CUSTOM is FIELD's free-text companion, when it has one, and CUSTOM-VALUE
-whatever has been typed into it.  It renders as one more option of this
-field rather than as a field of its own, and shows what was typed, since
-for that option the answer is the option."
+whatever has been typed into it.  It renders as a checkbox of its own,
+independent of the options, labelled with its own heading, and with
+\"Heading: text\" once something is typed.  A single-select's sits
+apart below a blank line, since it adds to the pick rather than being
+one of the picks; a multi-select's is one more box among the others.
+The companion's own description is not shown: it explains the field as
+the agent laid it out, not as rendered here.
+
+INDENT is the leading whitespace every option sits at."
   (append
    (seq-map (lambda (option)
               (agent-shell-elicitation--make-option-line
@@ -847,71 +902,90 @@ for that option the answer is the option."
                              (and (member (map-elt option :value) value) t)
                            (equal (map-elt option :value) value))
                :preview (map-elt option :preview)
-               :preview-open (agent-shell-elicitation--preview-open-p
-                              elicitation (map-elt field :key) (map-elt option :value))))
+               :indent indent))
             (map-elt field :options))
    (when custom
-     (list (agent-shell-elicitation--make-option-line
-            :id id :field custom
-            :title (if custom-value
-                       (format "%s: %s"
-                               (agent-shell-elicitation--field-heading custom)
-                               custom-value)
-                     (agent-shell-elicitation--field-heading custom))
-            :description (map-elt custom :description)
-            :action 'custom
-            :multi multi
-            :selected (and custom-value t))))))
+     (append
+      (unless multi (list ""))
+      (list (agent-shell-elicitation--make-option-line
+             :id id :field custom
+             :title (if custom-value
+                        (format "%s: %s"
+                                (agent-shell-elicitation--field-heading custom)
+                                custom-value)
+                      (agent-shell-elicitation--field-heading custom))
+             :action 'custom
+             :multi t
+             :selected (and custom-value t)
+             :hint (if custom-value "clear this answer" "type your own answer")
+             :indent indent))))))
 
 (cl-defun agent-shell-elicitation--make-field-text (&key id field value custom custom-value
-                                                        elicitation)
+                                                        number hide-heading)
   "Return FIELD's rendered lines for elicitation ID given its current VALUE.
 
-Selects render as a heading, an optional description, then one marked
-line per option.  A boolean renders as a lone checkbox carrying its own
-heading, since a single checkbox reads correctly without the extra
-line.  Text-ish fields render as `Heading: value', preceded by their
-description so it is read before the minibuffer opens.
+Selects render as their question in bold, a blank line, then one marked
+line per option, hanging under the question.  The question is FIELD's
+description, which is where an agent puts the full question text; its
+title is only a short label, so it stands in for the question only when
+there is no description, and never when HIDE-HEADING is non-nil.  NUMBER,
+when non-nil, prefixes the question as \"1. \" and so on.
+
+A boolean renders as a lone checkbox carrying its own heading, since
+a single checkbox reads correctly without the extra line.  Text-ish
+fields render as `Heading: value', preceded by their description so it
+is read before the minibuffer opens.
 
 CUSTOM is FIELD's free-text companion and CUSTOM-VALUE what has been
 typed into it, both nil unless FIELD is a select that has one.
 
-For example, a single-select renders as:
+For example, the second single-select of a form renders as:
 
-    Colour
-    Pick one.
-    (*) Red
-    ( ) Blue"
-  (let ((heading (agent-shell-elicitation--field-heading field))
-        (description (map-elt field :description)))
+    2. Which colour?
+
+         (*) Red
+         ( ) Blue"
+  (let* ((heading (agent-shell-elicitation--field-heading field))
+         (description (map-elt field :description))
+         (muted (when description
+                  (propertize description 'font-lock-face 'agent-shell-secondary))))
     (string-join
      (delq nil
            (pcase (map-elt field :type)
              ((or 'single-select 'multi-select)
-              (append (list (concat agent-shell-elicitation--indent heading)
-                            (when description
-                              (concat agent-shell-elicitation--indent description)))
-                      (agent-shell-elicitation--make-select-lines
-                       :id id :field field :value value
-                       :multi (eq (map-elt field :type) 'multi-select)
-                       :custom custom :custom-value custom-value
-                       :elicitation elicitation)))
+              (let* ((question (or description (unless hide-heading heading)))
+                     (prefix (if number (format "%d. " number) ""))
+                     (hang (concat agent-shell-elicitation--indent
+                                   (make-string (length prefix) ?\s)
+                                   "  ")))
+                (append (when question
+                          (list (concat agent-shell-elicitation--indent
+                                        (propertize (concat prefix question)
+                                                    'font-lock-face 'bold))
+                                ""))
+                        (agent-shell-elicitation--make-select-lines
+                         :id id :field field :value value
+                         :multi (eq (map-elt field :type) 'multi-select)
+                         :custom custom :custom-value custom-value
+                         :indent (if question
+                                     hang
+                                   agent-shell-elicitation--indent)))))
              ('boolean
               (list (concat agent-shell-elicitation--indent
                             (agent-shell-elicitation--make-control
                              :text (format "%s %s" (if (eq value t) "[x]" "[ ]") heading)
                              :id id :key (map-elt field :key) :action 'toggle
                              :hint "toggle this checkbox"))
-                    (when description
-                      (concat agent-shell-elicitation--indent "    " description))))
+                    (when muted
+                      (concat agent-shell-elicitation--indent "    " muted))))
              ('unsupported
               (list (concat agent-shell-elicitation--indent heading)
                     (format "%sUnsupported field type \"%s\", left unanswered."
                             agent-shell-elicitation--indent
                             (map-elt field :raw-type))))
              (_
-              (list (when description
-                      (concat agent-shell-elicitation--indent description))
+              (list (when muted
+                      (concat agent-shell-elicitation--indent muted))
                     (concat agent-shell-elicitation--indent
                             (agent-shell-elicitation--make-control
                              :text (format "%s: %s" heading
@@ -1018,18 +1092,70 @@ settled form stays on screen showing what was sent."
   "Return ELICITATION's questions, one rendered block each.
 
 Companions are left out: each renders inside the select it belongs to,
-so walking both would render one question twice."
-  (seq-map (lambda (field)
-             (agent-shell-elicitation--make-field-text
-              :id (map-elt elicitation :id)
-              :field field
-              :value (map-nested-elt elicitation (list :values (map-elt field :key)))
-              :custom (agent-shell-elicitation--field
-                       elicitation (map-elt field :custom-key))
-              :custom-value (map-nested-elt
-                             elicitation (list :values (map-elt field :custom-key)))
-              :elicitation elicitation))
-           (agent-shell-elicitation--answerable (map-elt elicitation :fields))))
+so walking both would render one question twice.
+
+Selects are numbered when there is more than one of them, so a long form
+reads as a list of questions.  A lone field under a message drops its
+title: the message is already its question, and the title only a short
+label for it."
+  (let* ((fields (agent-shell-elicitation--answerable (map-elt elicitation :fields)))
+         (selects (seq-filter (lambda (field)
+                                (memq (map-elt field :type)
+                                      '(single-select multi-select)))
+                              fields))
+         (hide-heading (and (map-elt elicitation :message)
+                            (length= fields 1))))
+    (seq-map (lambda (field)
+               (agent-shell-elicitation--make-field-text
+                :id (map-elt elicitation :id)
+                :field field
+                :value (map-nested-elt elicitation (list :values (map-elt field :key)))
+                :custom (agent-shell-elicitation--field
+                         elicitation (map-elt field :custom-key))
+                :custom-value (map-nested-elt
+                               elicitation (list :values (map-elt field :custom-key)))
+                :number (when-let* (((length> selects 1))
+                                    (position (seq-position selects field #'eq)))
+                          (1+ position))
+                :hide-heading hide-heading))
+             fields)))
+
+(defun agent-shell-elicitation--add-wrap-prefixes (text)
+  "Return TEXT with each line's `wrap-prefix' set to its hanging indent.
+
+A long question or description then wraps under its own text rather
+than back at the left margin.  The hang is the line's leading
+whitespace, plus an option marker such as \"( ) \" or a question
+number such as \"2. \" when the line starts with one.
+
+For example:
+
+  (agent-shell-elicitation--add-wrap-prefixes \"    2. Which?\\n      ( ) A\")
+  => #(\"    2. Which?\\n      ( ) A\"
+       0 13 (wrap-prefix \"       \" agent-shell-ui-nested-prefix t)
+       14 25 (wrap-prefix \"          \" agent-shell-ui-nested-prefix t))"
+  (let ((text (copy-sequence text))
+        (start 0))
+    (while (< start (length text))
+      (let ((end (or (string-search "\n" text start) (length text))))
+        (when (and (< start end)
+                   ;; Already laid out by `line-prefix', as a preview's
+                   ;; code block is: its own prefixes stand.
+                   (not (get-text-property start 'wrap-prefix text))
+                   (string-match
+                    (rx (* " ")
+                        (? (or (seq (any "([") (any " *x") (any ")]") " ")
+                               (seq (+ digit) ". "))))
+                    text start))
+          (add-text-properties start end
+                               (list 'wrap-prefix
+                                     (make-string (- (match-end 0) start) ?\s)
+                                     ;; Kept under the fragment's own indent
+                                     ;; (see `agent-shell-ui--indent-text').
+                                     'agent-shell-ui-nested-prefix t)
+                               text))
+        (setq start (1+ end))))
+    text))
 
 (defun agent-shell-elicitation--mark-form-start (text)
   "Return TEXT with its first character marked as a form's landing point.
@@ -1059,13 +1185,17 @@ For example:
 
    ╭─
 
-       ? Agent Question ?
+       Please answer the following questions.
 
-       Which approach should I take?
+       1. Which approach should I take?
 
-       Approach
-       (*) Refactor first
-       ( ) Add first
+            (*) Refactor first
+            ( ) Add first
+
+       2. Which tests should run?
+
+            [x] Unit
+            [ ] Integration
 
         Submit   Decline
 
@@ -1080,20 +1210,36 @@ For example:
          (body (delq nil (cons question sections))))
     (format "╭─
 
-    %s %s %s
-
 %s
 
 ╰─"
-            (propertize "?" 'font-lock-face 'agent-shell-warning)
-            (propertize "Agent Question" 'font-lock-face 'agent-shell-permission-title)
-            (propertize "?" 'font-lock-face 'agent-shell-warning)
-            (string-join (cons (agent-shell-elicitation--mark-form-start (car body))
-                               (cdr body))
-                         "\n\n"))))
+            (agent-shell-elicitation--add-wrap-prefixes
+             (string-join (cons (agent-shell-elicitation--mark-form-start (car body))
+                                (cdr body))
+                          "\n\n")))))
 
 
 ;;; Requests
+
+(defun agent-shell-elicitation--ask-tool-call-p (state tool-call-id)
+  "Return non-nil when TOOL-CALL-ID in STATE is an ask-the-user tool call.
+
+Told apart by its raw input carrying a `questions' list, the input
+shape of Claude's AskUserQuestion.  The adapter sends that tool call
+before the elicitation that bridges it, so it is already in STATE by
+the time the form arrives.
+
+For example, given STATE whose tool call \"toolu_1\" has the raw input
+
+  ((questions . [((question . \"Which theme?\"))]))
+
+  (agent-shell-elicitation--ask-tool-call-p state \"toolu_1\") => t
+  (agent-shell-elicitation--ask-tool-call-p state nil) => nil"
+  (when-let* ((tool-call-id)
+              (questions (map-nested-elt state (list :tool-calls tool-call-id
+                                                     :raw-input 'questions)))
+              ((or (vectorp questions) (consp questions))))
+    (length> questions 0)))
 
 (cl-defun agent-shell-elicitation--on-create-request (&key state acp-request)
   "Handle an incoming \"elicitation/create\" ACP-REQUEST with STATE.
@@ -1112,11 +1258,13 @@ would claim a capability we do not have."
                              :message (format "Unsupported elicitation mode: %s"
                                               (map-nested-elt acp-request '(params mode)))))))
     (cl-return-from agent-shell-elicitation--on-create-request))
-  (let ((request-id (map-elt acp-request 'id))
-        (tool-call-id (map-nested-elt acp-request '(params toolCallId)))
-        (question (map-nested-elt acp-request '(params message)))
-        (fields (agent-shell-elicitation--parse-schema
-                 :requested-schema (map-nested-elt acp-request '(params requestedSchema)))))
+  (let* ((request-id (map-elt acp-request 'id))
+         (tool-call-id (map-nested-elt acp-request '(params toolCallId)))
+         (question (map-nested-elt acp-request '(params message)))
+         (fields (agent-shell-elicitation--parse-schema
+                  :requested-schema (map-nested-elt acp-request '(params requestedSchema))
+                  :infer-custom-by-name (agent-shell-elicitation--ask-tool-call-p
+                                         state tool-call-id))))
     (agent-shell-elicitation--put
      state request-id
      (list (cons :id request-id)
@@ -1279,6 +1427,9 @@ just toggled.  CONTROL carries identity only -- which elicitation,
 field and option -- so it survives the value change that triggered the
 re-render and still matches.
 
+Lands on the control's TAB stop when it has one inside it, such as
+within an option's \"( )\" marker, so point returns where TAB put it.
+
 Returns the position moved to, or nil when CONTROL is gone (a settled
 form has no controls left)."
   (when-let* ((found (save-mark-and-excursion
@@ -1286,7 +1437,14 @@ form has no controls left)."
                        (when-let* ((match (text-property-search-forward
                                            'agent-shell-elicitation-control
                                            control #'equal)))
-                         (prop-match-beginning match)))))
+                         (let* ((start (prop-match-beginning match))
+                                (end (prop-match-end match))
+                                (stop (if (get-text-property
+                                           start 'agent-shell-elicitation-navigable)
+                                          start
+                                        (next-single-property-change
+                                         start 'agent-shell-elicitation-navigable nil end))))
+                           (if (< stop end) stop start))))))
     (goto-char found)
     (dolist (window (get-buffer-window-list (current-buffer) nil t))
       (set-window-point window found))
@@ -1351,9 +1509,8 @@ to the call that stores the value, so nothing is stored."
   "Store PAIRS against elicitation ID in STATE, then re-render once.
 
 PAIRS is an alist of field key to value.  A nil value removes the
-field, so it is omitted from the response.  Applied together because
-picking an option and typing your own answer replace one another: doing
-that in two steps would render an in-between form showing both."
+field, so it is omitted from the response.  Applied together, so
+setting several renders once rather than through in-between forms."
   (when-let* ((elicitation (agent-shell-elicitation--get state id)))
     (agent-shell-elicitation--put
      state id
@@ -1371,97 +1528,6 @@ that in two steps would render an in-between form showing both."
   "Set field KEY of elicitation ID in STATE to VALUE and re-render.
 A nil VALUE removes the field, so it is omitted from the response."
   (agent-shell-elicitation--set-values state id (list (cons key value))))
-
-(defun agent-shell-elicitation--multi-answer-p (elicitation field)
-  "Return non-nil when FIELD is part of a multi-select question in ELICITATION.
-True for the select itself and for the free-text companion answering it."
-  (eq 'multi-select
-      (map-elt (or (agent-shell-elicitation--field
-                    elicitation (map-elt field :folded-into))
-                   field)
-               :type)))
-
-(defun agent-shell-elicitation--clearing (elicitation key value)
-  "Return ELICITATION field/value pairs binding KEY to VALUE.
-
-Also clears whatever KEY replaces, for a single-select: picking an
-option drops the answer typed in its place, and typing an answer drops
-the option picked in its place, so exactly one of the two is ever sent.
-A multi-select clears nothing, since its ticks and its typed answer are
-one answer together.  Feed the result to
-`agent-shell-elicitation--set-values'.
-
-For example, given a select `question_0' whose free-text companion is
-`question_0_custom':
-
-  (agent-shell-elicitation--clearing elicitation \"question_0\" \"Red\")
-  => ((\"question_0\" . \"Red\") (\"question_0_custom\"))"
-  (let ((field (agent-shell-elicitation--field elicitation key)))
-    (cons (cons key value)
-          ;; A multi-select and its typed answer are not alternatives:
-          ;; ticking boxes and adding one of your own is one answer, and
-          ;; they are combined on the way out rather than clearing here.
-          (unless (agent-shell-elicitation--multi-answer-p elicitation field)
-            (seq-keep (lambda (other) (when other (cons other nil)))
-                      (list (map-elt field :custom-key)
-                            (map-elt field :folded-into)))))))
-
-(defun agent-shell-elicitation--option-preview-at (elicitation key value)
-  "Return the preview KEY's VALUE option carries in ELICITATION, or nil.
-
-Reads the parsed option rather than the raw schema, so it answers the
-same question the renderer asked when it decided whether to draw a
-disclosure glyph."
-  (map-elt (seq-find (lambda (option)
-                       (equal (map-elt option :value) value))
-                     (map-elt (agent-shell-elicitation--field elicitation key) :options))
-           :preview))
-
-(cl-defun agent-shell-elicitation--toggle-preview (&key state id key value)
-  "Open or close the preview of KEY's VALUE option of elicitation ID in STATE."
-  (when-let* ((elicitation (agent-shell-elicitation--get state id))
-              (preview (cons key value)))
-    (agent-shell-elicitation--put
-     state id
-     (agent-shell-elicitation--assoc-put
-      elicitation :previews
-      (if (member preview (map-elt elicitation :previews))
-          (remove preview (map-elt elicitation :previews))
-        (cons preview (map-elt elicitation :previews)))))
-    (agent-shell-elicitation--render :state state :id id)))
-
-(defun agent-shell-elicitation-toggle-preview ()
-  "Open or close the preview of the option at point.
-
-Reached through `agent-shell-elicitation-preview-map', which covers the
-option itself as well as its disclosure glyph, so an answer offering a
-preview can be opened without first moving onto the glyph.
-`end-of-line' lands after the glyph rather than on it, and RET past the
-end of a line keeps its usual meaning.
-
-That map is applied only where there is a preview, so a control without
-one never binds the key.  Reaching this command anyway -- through
-\\[execute-extended-command], or a binding of your own -- signals a
-`user-error' rather than redrawing an identical form."
-  (declare (modes agent-shell-mode))
-  (interactive)
-  (let ((control (agent-shell-elicitation--control-at-point))
-        (acted-in (current-buffer)))
-    (unless control
-      (user-error "No question control at point"))
-    (with-current-buffer (agent-shell-elicitation--shell-buffer)
-      (let ((state (agent-shell--state)))
-        (unless (agent-shell-elicitation--option-preview-at
-                 (agent-shell-elicitation--get state (map-elt control :id))
-                 (map-elt control :key) (map-elt control :value))
-          (user-error "No preview for this answer"))
-        (agent-shell-elicitation--toggle-preview
-         :state state
-         :id (map-elt control :id)
-         :key (map-elt control :key)
-         :value (map-elt control :value))))
-    (with-current-buffer acted-in
-      (agent-shell-elicitation--goto-control control))))
 
 (defun agent-shell-elicitation-act ()
   "Act on the elicitation control at point.
@@ -1485,35 +1551,34 @@ closure so it stays rebindable (see issue #759)."
           (user-error "This question is no longer awaiting an answer"))
         (pcase (map-elt control :action)
           ('select
-           (agent-shell-elicitation--set-values
-            state id (agent-shell-elicitation--clearing
-                      elicitation (map-elt control :key) (map-elt control :value))))
+           (agent-shell-elicitation--set-value
+            state id (map-elt control :key) (map-elt control :value)))
           ('toggle
            (let ((current (map-nested-elt elicitation
                                           (list :values (map-elt control :key)))))
-             (agent-shell-elicitation--set-values
-              state id
-              (agent-shell-elicitation--clearing
-               elicitation (map-elt control :key)
-               (if (map-elt control :value)
-                   (if (member (map-elt control :value) current)
-                       (remove (map-elt control :value) current)
-                     (append current (list (map-elt control :value))))
-                 (if (eq current t) :false t))))))
-          ;; A free-text field and a free-text answer to a select are the
-          ;; same minibuffer read; only what it clears differs.
-          ((or 'read 'custom)
-           (agent-shell-elicitation--set-values
-            state id
-            (agent-shell-elicitation--clearing
-             elicitation (map-elt control :key)
-             (agent-shell-elicitation--read-value
-              :field (agent-shell-elicitation--field elicitation (map-elt control :key))
-              :value (map-nested-elt elicitation
-                                     (list :values (map-elt control :key)))))))
-          ('preview (agent-shell-elicitation--toggle-preview
-                     :state state :id id :key (map-elt control :key)
-                     :value (map-elt control :value)))
+             (agent-shell-elicitation--set-value
+              state id (map-elt control :key)
+              (if (map-elt control :value)
+                  (if (member (map-elt control :value) current)
+                      (remove (map-elt control :value) current)
+                    (append current (list (map-elt control :value))))
+                (if (eq current t) :false t)))))
+          ('read
+           (agent-shell-elicitation--set-value
+            state id (map-elt control :key)
+            (agent-shell-elicitation--read-value
+             :field (agent-shell-elicitation--field elicitation (map-elt control :key))
+             :value (map-nested-elt elicitation
+                                    (list :values (map-elt control :key))))))
+          ;; A select's free-text companion is a checkbox of its own:
+          ;; ticking it reads the text, unticking it drops the text.
+          ;; Either way the select's own pick is left alone.
+          ('custom
+           (agent-shell-elicitation--set-value
+            state id (map-elt control :key)
+            (unless (map-nested-elt elicitation (list :values (map-elt control :key)))
+              (agent-shell-elicitation--read-value
+               :field (agent-shell-elicitation--field elicitation (map-elt control :key))))))
           ('submit (agent-shell-elicitation--submit :state state :id id))
           ('decline
            (agent-shell-elicitation--respond :state state :id id :action 'decline)
