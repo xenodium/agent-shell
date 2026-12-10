@@ -10029,6 +10029,28 @@ continue the list through `post-self-insert-hook'."
              :numbered "1. step\n2. "
              :ended "1. step\n\n"))))
 
+(ert-deftest agent-shell--list-item-at-prompt-types-bound-characters-test ()
+  "Typing `n' or `p' on a list item at the live prompt inserts them.
+
+Both are bound to item navigation, which indents or de-indents a list
+item at the prompt, but only for TAB and S-TAB."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (let ((input-start (marker-position (cdr comint-last-prompt))))
+                (insert "  - this is a test")
+                (dolist (command '((?n . agent-shell-next-item)
+                                   (?p . agent-shell-previous-item)))
+                  (let ((last-command-event (car command))
+                        (this-command (cdr command)))
+                    (cl-letf (((symbol-function 'this-command-keys-vector)
+                               (lambda () (vector (car command))))
+                              ((symbol-function 'key-binding)
+                               (lambda (&rest _) (cdr command))))
+                      (call-interactively (cdr command)))))
+                (buffer-substring-no-properties input-start (point-max)))))
+           "  - this is a testnp")))
+
 (ert-deftest agent-shell--continue-list-item-ignores-inserted-text-test ()
   "Pasted or programmatic newlines don't add list markers."
   (should (equal

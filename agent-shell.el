@@ -6391,16 +6391,16 @@ table is many items to walk, and outside one there's nothing to leave,
 so the prefix does nothing there: a table is always entered
 deliberately, on its first cell.
 
-If point is on a list item in the input prompt, indent it instead
-\(see `agent-shell-list-edit-indent-line').  If point is otherwise at
-the input prompt and a character key was pressed, insert the
-character instead."
+If TAB is pressed on a list item in the input prompt, indent it
+instead (see `agent-shell-list-edit-indent-line').  If point is
+otherwise at the input prompt and a character key was pressed, insert
+the character instead."
   (declare (modes agent-shell-mode))
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
   (cond
-   ((and (agent-shell--point-in-live-input-p)
+   ((and (agent-shell--editing-list-at-prompt-p)
          (agent-shell--with-live-input-narrowed
            (agent-shell-list-edit--at-item)))
     (agent-shell--with-live-input-narrowed
@@ -6471,16 +6471,16 @@ there leaves it for the item above it.
 With prefix LEAVE-TABLE, carry on from the start of the table point is
 in, as `agent-shell-next-item' does from its end.
 
-If point is on an indented list item in the input prompt, de-indent
-it instead (see `agent-shell-list-edit-dedent-line').  If point is
-otherwise at the input prompt and a character key was pressed, insert
-the character instead."
+If S-TAB is pressed on an indented list item in the input prompt,
+de-indent it instead (see `agent-shell-list-edit-dedent-line').  If
+point is otherwise at the input prompt and a character key was
+pressed, insert the character instead."
   (declare (modes agent-shell-mode))
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
   (cond
-   ((and (agent-shell--point-in-live-input-p)
+   ((and (agent-shell--editing-list-at-prompt-p)
          (not (string-empty-p
                (map-elt (agent-shell--with-live-input-narrowed
                           (agent-shell-list-edit--at-item))
@@ -13062,6 +13062,18 @@ answers nil regardless."
        (> (length (this-command-keys-vector)) 0)
        ;; Ensure invoked using a key binding.
        (eq (key-binding (this-command-keys-vector)) this-command)))
+
+(defun agent-shell--editing-list-at-prompt-p ()
+  "Return non-nil when a list at the live prompt should be edited.
+
+That is, when point is in the live input and the key pressed isn't a
+printable character, so a bound character still reaches the buffer.
+
+For example, TAB or S-TAB at the prompt answers t, but `n' or `p'
+answers nil, as those are typed (see `agent-shell--typing-at-prompt-p')."
+  (and (agent-shell--point-in-live-input-p)
+       (not (and (characterp last-command-event)
+                 (aref printable-chars last-command-event)))))
 
 (defun agent-shell-image-scale-increase ()
   "Widen the image at point, or every image in the buffer, by one step.
