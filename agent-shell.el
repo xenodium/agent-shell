@@ -516,7 +516,7 @@ When `agent-shell-confirm-interrupt' is nil, skip the prompt and return t."
   (or (not agent-shell-confirm-interrupt)
       (y-or-n-p "Interrupt?")))
 
-(defcustom agent-shell-context-sources '(files region error line)
+(defcustom agent-shell-context-sources '(files region error)
   "Sources to consider when determining \\<agent-shell-mode-map>\\[agent-shell] automatic context.
 
 Each element can be:
