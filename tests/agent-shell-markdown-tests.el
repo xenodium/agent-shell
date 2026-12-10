@@ -5905,10 +5905,17 @@ middle
     ;; Point on the body returns the code without fences or label.
     (should (equal (agent-shell-markdown-source-block-at-point (1- (point)))
                    "def foo():\n    return 1"))
-    ;; The language label above the body is not the body.
+    ;; The label and the padding lines around it resolve to the same body.
     (goto-char (point-min))
     (search-forward "⧉")
-    (should-not (agent-shell-markdown-source-block-at-point (1- (point))))))
+    (should (equal (agent-shell-markdown-source-block-at-point (1- (point)))
+                   "def foo():\n    return 1"))
+    (should (equal (agent-shell-markdown-source-block-at-point (1+ (point)))
+                   "def foo():\n    return 1"))
+    (should (equal (agent-shell-markdown-source-block-at-point (point-min))
+                   "def foo():\n    return 1"))
+    ;; Past the panel there is no block.
+    (should-not (agent-shell-markdown-source-block-at-point (point-max)))))
 
 (defun agent-shell-markdown-tests--first-file-reference (text)
   "Return the first bare `path:line' reference found in TEXT, or nil.

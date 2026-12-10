@@ -4900,22 +4900,30 @@ Returns nil when POS is not on a rendered link."
   (get-text-property (or pos (point)) 'agent-shell-markdown-url))
 
 (defun agent-shell-markdown-source-block-at-point (&optional pos)
-  "Return the rendered fenced code block body at POS (or point), when available.
+  "Return the body of the rendered code block at POS (or point), or nil.
 
-Returns the code body (without the fences or the language label) when
-POS lands on a rendered block's body, the region the renderer tags
-with `agent-shell-markdown-source-block-body'.  Returns nil otherwise;
-the language label above the body copies its own body via RET."
-  (setq pos (or pos (point)))
-  (when (get-text-property pos 'agent-shell-markdown-source-block-body)
+The body is the code without its fences or language label.  POS may be
+anywhere in the block's panel, its label and padding lines included,
+that is the region tagged `agent-shell-markdown-source-block-rendered'.
+
+For example, with POS on the \"python ⧉\" label of a block rendered
+from \"```python\\ndef foo():\\n    return 1\\n```\", returns
+\"def foo():\\n    return 1\"."
+  (when-let* ((pos (or pos (point)))
+              ((get-text-property pos 'agent-shell-markdown-source-block-rendered))
+              (body-start (text-property-any
+                           (previous-single-property-change
+                            (min (1+ pos) (point-max))
+                            'agent-shell-markdown-source-block-rendered
+                            nil (point-min))
+                           (next-single-property-change
+                            pos 'agent-shell-markdown-source-block-rendered
+                            nil (point-max))
+                           'agent-shell-markdown-source-block-body t)))
     (buffer-substring-no-properties
-     (or (previous-single-property-change
-          (min (1+ pos) (point-max))
-          'agent-shell-markdown-source-block-body)
-         (point-min))
-     (or (next-single-property-change
-          pos 'agent-shell-markdown-source-block-body)
-         (point-max)))))
+     body-start
+     (next-single-property-change
+      body-start 'agent-shell-markdown-source-block-body nil (point-max)))))
 
 (cl-defun agent-shell-markdown--render-table-source (&key source window)
   "Render SOURCE (markdown table text) to a propertized string.

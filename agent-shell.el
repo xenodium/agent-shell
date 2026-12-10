@@ -2688,8 +2688,9 @@ behind.  Signals a `user-error' when point is not on a link."
 (defun agent-shell-copy-source-block-at-point (&optional pos)
   "Copy the rendered fenced code block body at POS (or point) to the kill ring.
 
-Copies the code without its fences or language label.  Signals a
-`user-error' when point is not on a rendered code block body."
+Copies the code without its fences or language label, from anywhere in
+the block, its label and padding included.  Signals a `user-error' when
+point is not on a rendered code block."
   (declare (modes agent-shell-mode
                   agent-shell-viewport-view-mode))
   (interactive)
