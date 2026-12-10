@@ -91,25 +91,28 @@ On an empty list item, remove the whole prefix (indent + marker) and
 break out of the list."
   (declare (modes agent-shell-list-edit-mode))
   (interactive)
-  (let ((item (agent-shell-list-edit--at-item)))
-    (cond
-     ((and item (string-empty-p (string-trim (map-elt item :content))))
-      (beginning-of-line)
-      (delete-region (point) (line-end-position))
-      (newline))
-     (item
-      (newline)
-      (pcase (map-elt item :type)
-        ('bullet
-         (insert (map-elt item :indent)
-                 (map-elt item :marker)
-                 " "))
-        ('numbered
-         (insert (map-elt item :indent)
-                 (number-to-string
-                  (1+ (string-to-number (map-elt item :marker))))
-                 ". "))))
-     (t (newline)))))
+  (newline)
+  (agent-shell-list-edit-continue-item))
+
+(defun agent-shell-list-edit-continue-item ()
+  "Continue the list item on the line above point, just after a newline.
+
+Inserts the item's next marker at point.  When the item above is
+empty, removes its marker instead, ending the list.  Does nothing
+when the line above is not a list item.
+
+For example, with point after \"- first\\n\" inserts \"- \", after
+\"1. step\\n\" inserts \"2. \", and \"- \\n\" becomes \"\\n\"."
+  (when-let* ((item (save-excursion
+                      (forward-line -1)
+                      (agent-shell-list-edit--at-item))))
+    (if (string-empty-p (string-trim (map-elt item :content)))
+        (delete-region (line-beginning-position 0) (line-end-position 0))
+      (insert (map-elt item :indent)
+              (pcase (map-elt item :type)
+                ('bullet (concat (map-elt item :marker) " "))
+                ('numbered (format "%d. " (1+ (string-to-number
+                                               (map-elt item :marker))))))))))
 
 (defun agent-shell-list-edit-indent-line ()
   "Indent the current list item.

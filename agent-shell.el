@@ -86,6 +86,7 @@
 (require 'agent-shell-google)
 (require 'agent-shell-goose)
 (require 'agent-shell-heartbeat)
+(require 'agent-shell-list-edit)
 (require 'agent-shell-active-message)
 (require 'agent-shell-hermes)
 (require 'agent-shell-junie)
@@ -5731,6 +5732,7 @@ variable (see makunbound)"))
       (add-hook 'agent-shell-ui-post-expand-fragment-at-point-hook
                 #'agent-shell--render-markdown nil t)
       (agent-shell-completion--setup)
+      (add-hook 'post-self-insert-hook #'agent-shell--continue-list-item nil t)
       (agent-shell--enable-dnd)
       (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
       (agent-shell--setup-modeline)
@@ -6388,13 +6390,20 @@ table is many items to walk, and outside one there's nothing to leave,
 so the prefix does nothing there: a table is always entered
 deliberately, on its first cell.
 
-If point is at the input prompt and a character key was pressed,
-insert the character instead."
+If point is on a list item in the input prompt, indent it instead
+\(see `agent-shell-list-edit-indent-line').  If point is otherwise at
+the input prompt and a character key was pressed, insert the
+character instead."
   (declare (modes agent-shell-mode))
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
   (cond
+   ((and (agent-shell--point-in-live-input-p)
+         (agent-shell--with-live-input-narrowed
+           (agent-shell-list-edit--at-item)))
+    (agent-shell--with-live-input-narrowed
+      (agent-shell-list-edit-indent-line)))
    ;; Check if at prompt and inserting a character
    ;; (Ignore special keys like TAB/Shift-TAB).
    ((agent-shell--typing-at-prompt-p)
@@ -6461,13 +6470,22 @@ there leaves it for the item above it.
 With prefix LEAVE-TABLE, carry on from the start of the table point is
 in, as `agent-shell-next-item' does from its end.
 
-If point is at the input prompt and a character key was pressed,
-insert the character instead."
+If point is on an indented list item in the input prompt, de-indent
+it instead (see `agent-shell-list-edit-dedent-line').  If point is
+otherwise at the input prompt and a character key was pressed, insert
+the character instead."
   (declare (modes agent-shell-mode))
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
   (cond
+   ((and (agent-shell--point-in-live-input-p)
+         (not (string-empty-p
+               (map-elt (agent-shell--with-live-input-narrowed
+                          (agent-shell-list-edit--at-item))
+                        :indent ""))))
+    (agent-shell--with-live-input-narrowed
+      (agent-shell-list-edit-dedent-line)))
    ;; Check if at prompt and inserting a character
    ;; (Ignore special keys like TAB/Shift-TAB).
    ((agent-shell--typing-at-prompt-p)

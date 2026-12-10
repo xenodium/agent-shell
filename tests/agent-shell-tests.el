@@ -9990,6 +9990,57 @@ busy state, decides it."
             :busy t)
            '(:empty-input t :after-typing t :in-output nil))))
 
+(ert-deftest agent-shell--continue-list-item-at-prompt-test ()
+  "Typed newlines, TAB and S-TAB edit a list at the live prompt.
+
+The first item shares its line with the prompt, so it is only
+recognized once editing is narrowed to the prompt's input.  S-RET runs
+`newline' and C-j `electric-newline-and-maybe-indent', and both
+continue the list through `post-self-insert-hook'."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (add-hook 'post-self-insert-hook
+                        #'agent-shell--continue-list-item nil t)
+              (let ((input-start (marker-position (cdr comint-last-prompt))))
+                (insert "- first")
+                (call-interactively #'newline)
+                (insert "second")
+                (agent-shell-next-item)
+                (list :indented (buffer-substring-no-properties
+                                 input-start (point-max))
+                      :dedented (progn
+                                  (agent-shell-previous-item)
+                                  (buffer-substring-no-properties
+                                   input-start (point-max)))
+                      :numbered (progn
+                                  (delete-region input-start (point-max))
+                                  (insert "1. step")
+                                  (call-interactively
+                                   #'electric-newline-and-maybe-indent)
+                                  (buffer-substring-no-properties
+                                   input-start (point-max)))
+                      :ended (progn
+                               (call-interactively #'newline)
+                               (buffer-substring-no-properties
+                                input-start (point-max)))))))
+           '(:indented "- first\n  - second"
+             :dedented "- first\n- second"
+             :numbered "1. step\n2. "
+             :ended "1. step\n\n"))))
+
+(ert-deftest agent-shell--continue-list-item-ignores-inserted-text-test ()
+  "Pasted or programmatic newlines don't add list markers."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (add-hook 'post-self-insert-hook
+                        #'agent-shell--continue-list-item nil t)
+              (let ((input-start (marker-position (cdr comint-last-prompt))))
+                (insert "- first\n")
+                (buffer-substring-no-properties input-start (point-max)))))
+           "- first\n")))
+
 (ert-deftest agent-shell--point-in-live-input-p-stale-prompt-test ()
   "A prompt with output streaming below it is not somewhere to type.
 
