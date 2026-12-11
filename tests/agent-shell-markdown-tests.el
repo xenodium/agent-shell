@@ -718,7 +718,9 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal (concat "Press RET to open: " image-file) echoed))))
+            (should (equal (concat "Press RET to open: "
+                                   (abbreviate-file-name image-file))
+                           echoed))))
       (delete-file image-file))))
 
 (ert-deftest agent-shell-markdown-image-hint-abbreviates-file-test ()
@@ -759,7 +761,7 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal (format "Press RET to open: %s, +/-/0 to resize" image-file)
+            (should (equal (format "Press RET to open: %s, +/-/0 to resize" (abbreviate-file-name image-file))
                            echoed))))
       (delete-file image-file))))
 
@@ -793,7 +795,7 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal (format "Press RET to open: %s, +/-/0 to resize" image-file)
+            (should (equal (format "Press RET to open: %s, +/-/0 to resize" (abbreviate-file-name image-file))
                            echoed))))
       (delete-file image-file))))
 
@@ -816,7 +818,9 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal (concat "Press RET to open: " image-file) echoed))))
+            (should (equal (concat "Press RET to open: "
+                                   (abbreviate-file-name image-file))
+                           echoed))))
       (delete-file image-file))))
 
 (ert-deftest agent-shell-markdown-remote-image-link-hints-open-key ()
@@ -883,13 +887,13 @@ it is still picked up by the bare-URL linkifier."
           (with-temp-buffer
             (insert (format "![svg graphics](%s)\n" image-file))
             (agent-shell-markdown-replace-markup :render-images t)
-            (should (equal (concat "Open: " image-file)
+            (should (equal (concat "Open: " (abbreviate-file-name image-file))
                            (get-text-property (point-min) 'help-echo))))
           ;; Same for a bare image path on its own line.
           (with-temp-buffer
             (insert (format "%s\n" image-file))
             (agent-shell-markdown-replace-markup :render-images t)
-            (should (equal (concat "Open: " image-file)
+            (should (equal (concat "Open: " (abbreviate-file-name image-file))
                            (get-text-property (point-min) 'help-echo)))))
       (delete-file image-file))))
 
@@ -5225,12 +5229,12 @@ any other document with the operating system."
                 (should (eq 'document (get-text-property
                                        (point-min)
                                        'agent-shell-markdown-image-width-ratio)))
-                (should (equal (concat "Open: " file)
+                (should (equal (concat "Open: " (abbreviate-file-name file))
                                (get-text-property (point-min) 'help-echo)))
                 (funcall (seq-first (get-text-property (point-min)
                                                        'cursor-sensor-functions))
                          nil nil 'entered)
-                (should (equal (concat "Press RET to open: " file)
+                (should (equal (concat "Press RET to open: " (abbreviate-file-name file))
                                echoed))
                 (funcall (lookup-key (get-text-property (point-min) 'keymap)
                                      (kbd "RET")))
