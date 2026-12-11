@@ -11971,6 +11971,63 @@ launch cookie, even nil, skips the maker."
       (when (string-prefix-p " *test-new-shell*" (buffer-name buffer))
         (kill-buffer buffer)))))
 
+(ert-deftest agent-shell-rename-session-sends-set-title-test ()
+  "Test that renaming sends `session/set_title' and keeps the agent's title.
+
+Agents may normalize the requested title, so the stored one wins."
+  (let ((shell (agent-shell-tests--make-started-shell "rename-shell" "/"))
+        (sent-request nil)
+        (titles nil))
+    (unwind-protect
+        (with-current-buffer shell
+          (map-put! agent-shell--state :supports-session-set-title t)
+          (map-put! (map-elt agent-shell--state :session) :id "session")
+          (map-put! agent-shell--state :event-subscriptions
+                    (list (list (cons :id "test")
+                                (cons :event 'session-title-changed)
+                                (cons :on-event (lambda (event)
+                                                  (push (map-nested-elt event '(:data :title))
+                                                        titles))))))
+          (cl-letf (((symbol-function 'agent-shell--current-shell)
+                     (lambda () shell))
+                    ((symbol-function 'agent-shell--state)
+                     (lambda () agent-shell--state))
+                    ((symbol-function 'read-string)
+                     (lambda (&rest _) "  Investigate OAuth  "))
+                    ((symbol-function 'acp-send-request)
+                     (lambda (&rest args)
+                       (setq sent-request (plist-get args :request))
+                       (funcall (plist-get args :on-success)
+                                '((title . "Investigate OAuth"))))))
+            (agent-shell-rename-session))
+          (should (equal (map-elt sent-request :method) "session/set_title"))
+          (should (equal (map-elt sent-request :params)
+                         '((sessionId . "session")
+                           (title . "  Investigate OAuth  "))))
+          (should (equal (map-nested-elt agent-shell--state '(:session :title))
+                         "Investigate OAuth"))
+          (should (equal titles '("Investigate OAuth"))))
+      (kill-buffer shell))))
+
+(ert-deftest agent-shell-rename-session-requires-capability-test ()
+  "Test that renaming refuses agents without the `title' capability.
+
+ACP forbids sending `session/set_title' unless the agent advertises it."
+  (let ((shell (agent-shell-tests--make-started-shell "rename-shell" "/"))
+        (sent nil))
+    (unwind-protect
+        (with-current-buffer shell
+          (map-put! (map-elt agent-shell--state :session) :id "session")
+          (cl-letf (((symbol-function 'agent-shell--current-shell)
+                     (lambda () shell))
+                    ((symbol-function 'read-string)
+                     (lambda (&rest _) "Title"))
+                    ((symbol-function 'acp-send-request)
+                     (lambda (&rest _) (setq sent t))))
+            (should-error (agent-shell-rename-session) :type 'user-error))
+          (should-not sent))
+      (kill-buffer shell))))
+
 (ert-deftest agent-shell--shell-buffer-returns-project-shell-test ()
   "Test that finding an open project shell resolves the CWD only once.
 

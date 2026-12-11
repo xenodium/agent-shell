@@ -1526,6 +1526,7 @@ always go to Evil modes if you need to with ~C-z~).
 | r                                                     | agent-shell-quote-region                                | Quote the active region into the shell's latest prompt.                        |
 |                                                       | agent-shell-qwen-start                                  | Start an interactive Qwen Code CLI agent shell.                                |
 |                                                       | agent-shell-reload                                      | Reload the current session by restarting with the same session ID.             |
+|                                                       | agent-shell-rename-session                              | Rename the current session, prompting for its new title.                       |
 |                                                       | agent-shell-reset-logs                                  | Reset all log buffers.                                                         |
 |                                                       | agent-shell-restart                                     | Clear conversation by restarting the agent shell in the same project.          |
 |                                                       | agent-shell-restore-all-sessions                        | Restore the sessions of shells open when Emacs last exited.                    |
