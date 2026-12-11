@@ -405,16 +405,25 @@ For example:
 (defun agent-shell-elicitation--initial-values (fields)
   "Return the starting value alist for FIELDS, seeded from their defaults.
 
-Fields with no default are left out entirely, so an untouched optional
-field is omitted from the response rather than sent as null.
+A single-select with no default starts on its first option, the way a
+radio group on a web form does; picking it again clears it when the
+question is optional.  Other fields with no default are left out
+entirely, so an untouched optional field is omitted from the response
+rather than sent as null.
 
 For example:
 
   (agent-shell-elicitation--initial-values
-   \\='(((:key . \"n\") (:default . 3)) ((:key . \"note\") (:default . nil))))
-  => ((\"n\" . 3))"
+   \\='(((:key . \"n\") (:default . 3))
+     ((:key . \"note\") (:default . nil))
+     ((:key . \"pick\") (:type . single-select)
+      (:options . (((:value . \"a\")) ((:value . \"b\")))))))
+  => ((\"pick\" . \"a\") (\"n\" . 3))"
   (seq-reduce (lambda (values field)
-                (if-let* ((value (map-elt field :default)))
+                (if-let* ((value (or (map-elt field :default)
+                                     (when (eq (map-elt field :type) 'single-select)
+                                       (map-elt (seq-first (map-elt field :options))
+                                                :value)))))
                     (cons (cons (map-elt field :key) value) values)
                   values))
               fields nil))
@@ -815,7 +824,9 @@ titles to stand out."
               (pcase action
                 ('custom "type your own answer")
                 ('toggle "toggle this option")
-                (_ "pick this option"))))
+                (_ (if (and selected (not (map-elt field :required)))
+                       "clear this option"
+                     "pick this option")))))
    (when description
      (concat "\n" indent "    "
              (propertize description 'font-lock-face 'agent-shell-secondary)))
@@ -882,11 +893,10 @@ list; otherwise they are radio buttons and VALUE is the single pick.
 CUSTOM is FIELD's free-text companion, when it has one, and CUSTOM-VALUE
 whatever has been typed into it.  It renders as a checkbox of its own,
 independent of the options, labelled with its own heading, and with
-\"Heading: text\" once something is typed.  A single-select's sits
-apart below a blank line, since it adds to the pick rather than being
-one of the picks; a multi-select's is one more box among the others.
-The companion's own description is not shown: it explains the field as
-the agent laid it out, not as rendered here.
+\"Heading: text\" once something is typed.  It sits last among the
+options, its checkbox setting it apart from a single-select's radio
+buttons.  The companion's own description is not shown: it explains the
+field as the agent laid it out, not as rendered here.
 
 INDENT is the leading whitespace every option sits at."
   (append
@@ -905,20 +915,18 @@ INDENT is the leading whitespace every option sits at."
                :indent indent))
             (map-elt field :options))
    (when custom
-     (append
-      (unless multi (list ""))
-      (list (agent-shell-elicitation--make-option-line
-             :id id :field custom
-             :title (if custom-value
-                        (format "%s: %s"
-                                (agent-shell-elicitation--field-heading custom)
-                                custom-value)
-                      (agent-shell-elicitation--field-heading custom))
-             :action 'custom
-             :multi t
-             :selected (and custom-value t)
-             :hint (if custom-value "clear this answer" "type your own answer")
-             :indent indent))))))
+     (list (agent-shell-elicitation--make-option-line
+            :id id :field custom
+            :title (if custom-value
+                       (format "%s: %s"
+                               (agent-shell-elicitation--field-heading custom)
+                               custom-value)
+                     (agent-shell-elicitation--field-heading custom))
+            :action 'custom
+            :multi t
+            :selected (and custom-value t)
+            :hint (if custom-value "clear this answer" "type your own answer")
+            :indent indent)))))
 
 (cl-defun agent-shell-elicitation--make-field-text (&key id field value custom custom-value
                                                         number hide-heading)
@@ -1007,6 +1015,39 @@ See `agent-shell-elicitation--field-answer'."
   (and (agent-shell-elicitation--field-answer
         :field field :values (map-elt elicitation :values))
        t))
+
+(defun agent-shell-elicitation--keep-required-answered (elicitation key value)
+  "Return VALUE for field KEY of ELICITATION, unless it unanswers a question.
+
+Signals a `user-error' instead when VALUE would leave a required
+question, answered until now, with no answer: it could then not be
+submitted, so its last answer stays put the way a radio button's does.
+The question is KEY's own field, or the select it is the free-text
+companion of.
+
+For example, with a required select `colour' holding \"red\":
+
+  (agent-shell-elicitation--keep-required-answered elicitation \"colour\" nil)
+  => user-error: \"Colour\" is required
+
+  (agent-shell-elicitation--keep-required-answered elicitation \"colour\" \"blue\")
+  => \"blue\""
+  (let* ((field (agent-shell-elicitation--field elicitation key))
+         (question (or (agent-shell-elicitation--field
+                        elicitation (map-elt field :folded-into))
+                       field)))
+    (when (and (map-elt question :required)
+               (agent-shell-elicitation--answered-p elicitation question)
+               (not (agent-shell-elicitation--field-answer
+                     :field question
+                     :values (if value
+                                 (agent-shell-elicitation--assoc-put
+                                  (map-elt elicitation :values) key value)
+                               (map-delete (copy-alist (map-elt elicitation :values))
+                                           key)))))
+      (user-error "\"%s\" is required"
+                  (agent-shell-elicitation--field-heading question)))
+    value))
 
 (defun agent-shell-elicitation--blocker (elicitation)
   "Return why ELICITATION cannot be submitted, or nil when it can.
@@ -1158,13 +1199,10 @@ For example:
     text))
 
 (defun agent-shell-elicitation--mark-form-start (text)
-  "Return TEXT with its first character marked as a form's landing point.
+  "Return TEXT with its first character marked as a form's start.
 
-`agent-shell-elicitation-jump-to-latest-form' looks for this mark, so a
-form arriving puts point on the first line that says something -- the
-question when the agent sent one, otherwise the first field's heading --
-rather than on the box border above it.  A screen reader then reads the
-question on arrival, and the whole form lies forward of point.
+`agent-shell-elicitation-jump-to-latest-form' looks for this mark to
+find the latest form, then lands on its first control from there.
 
 Marked here rather than found by searching the rendered text, so it
 cannot drift out of step with the layout."
@@ -1550,19 +1588,29 @@ closure so it stays rebindable (see issue #759)."
         (unless (and elicitation (eq (map-elt elicitation :status) 'pending))
           (user-error "This question is no longer awaiting an answer"))
         (pcase (map-elt control :action)
+          ;; Picking the option already picked clears it, so an optional
+          ;; question can be left unanswered again.
           ('select
            (agent-shell-elicitation--set-value
-            state id (map-elt control :key) (map-elt control :value)))
+            state id (map-elt control :key)
+            (agent-shell-elicitation--keep-required-answered
+             elicitation (map-elt control :key)
+             (unless (equal (map-nested-elt elicitation
+                                            (list :values (map-elt control :key)))
+                            (map-elt control :value))
+               (map-elt control :value)))))
           ('toggle
            (let ((current (map-nested-elt elicitation
                                           (list :values (map-elt control :key)))))
              (agent-shell-elicitation--set-value
               state id (map-elt control :key)
-              (if (map-elt control :value)
-                  (if (member (map-elt control :value) current)
-                      (remove (map-elt control :value) current)
-                    (append current (list (map-elt control :value))))
-                (if (eq current t) :false t)))))
+              (agent-shell-elicitation--keep-required-answered
+               elicitation (map-elt control :key)
+               (if (map-elt control :value)
+                   (if (member (map-elt control :value) current)
+                       (remove (map-elt control :value) current)
+                     (append current (list (map-elt control :value))))
+                 (if (eq current t) :false t))))))
           ('read
            (agent-shell-elicitation--set-value
             state id (map-elt control :key)
@@ -1576,9 +1624,11 @@ closure so it stays rebindable (see issue #759)."
           ('custom
            (agent-shell-elicitation--set-value
             state id (map-elt control :key)
-            (unless (map-nested-elt elicitation (list :values (map-elt control :key)))
-              (agent-shell-elicitation--read-value
-               :field (agent-shell-elicitation--field elicitation (map-elt control :key))))))
+            (agent-shell-elicitation--keep-required-answered
+             elicitation (map-elt control :key)
+             (unless (map-nested-elt elicitation (list :values (map-elt control :key)))
+               (agent-shell-elicitation--read-value
+                :field (agent-shell-elicitation--field elicitation (map-elt control :key)))))))
           ('submit (agent-shell-elicitation--submit :state state :id id))
           ('decline
            (agent-shell-elicitation--respond :state state :id id :action 'decline)
@@ -1640,15 +1690,11 @@ there, where `agent-shell-mode-map' is shadowed by the form's keymap."
     found))
 
 (defun agent-shell-elicitation-jump-to-latest-form ()
-  "Jump to the top of the latest elicitation form.
+  "Jump to the first control of the latest elicitation form.
 
-Point lands on the first line of the form that says something -- the
-question when the agent sent one, otherwise the first field's heading --
-so a screen reader reads the question on arrival and the whole form,
-every option and both buttons, lies forward of point.  Landing on a
-control instead would leave the question above point, where TAB does not
-reach it: only controls are navigable, so the question text and field
-headings are not stops in either direction.
+Point lands where TAB would first stop, inside the first option's
+marker, so the form can be answered right away.  A form with nothing to
+answer lands on its buttons.
 
 Syncs that position into every window showing the buffer, across
 frames, so the form is revealed even when the shell window is not the
@@ -1662,7 +1708,11 @@ Returns non-nil if a form was found, nil otherwise."
                        (goto-char (point-max))
                        (when-let* ((match (text-property-search-backward
                                            'agent-shell-elicitation-form-start t t)))
-                         (prop-match-beginning match)))))
+                         (goto-char (prop-match-beginning match))
+                         (if-let* ((control (text-property-search-forward
+                                             'agent-shell-elicitation-navigable t t)))
+                             (prop-match-beginning control)
+                           (prop-match-beginning match))))))
     (deactivate-mark)
     (goto-char found)
     (dolist (window (get-buffer-window-list (current-buffer) nil t))
