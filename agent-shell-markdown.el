@@ -41,6 +41,9 @@
 ;;   image       `![alt](url)'            `display' property carries image
 ;;                 (`(<url>)' also OK — angle brackets allow spaces in the url)
 ;;   image path  bare image path on a line  same as `![alt](url)' (no markup)
+;;   document    `![alt](x.pdf)' or a bare  first page shown as an image (see
+;;                 document path on a line  `agent-shell-markdown-document-preview-handlers'),
+;;                                         RET opens the document
 ;;   file ref    `path:12' cited in text  face `agent-shell-markdown-link',
 ;;                                         RET opens the file at that line
 ;;                 (bare or in `code' backticks; `path:12-24',
@@ -232,6 +235,53 @@ ratio of the window body width.
 `agent-shell-markdown-image-scale-decrease' step this interactively,
 re-sizing the images already on display.  They step a buffer-local
 value, leaving this setting as configured.")
+
+(defvar agent-shell-markdown-document-max-size 200
+  "Maximum size for inline document previews, such as a PDF's first page.
+
+Bounds both width and height, so a preview fits within a square of this
+size whatever its shape: a portrait page is limited by its height and a
+landscape slide by its width, keeping one from looming over the other.
+Takes the same values as `agent-shell-markdown-image-max-width', a ratio
+being of the window body width, and applies where that would for an
+image: to previews whose markup asks for no width of its own, which
+then bounds the width alone.  Scaling steps it alongside that setting.")
+
+(defvar agent-shell-markdown-document-preview-handlers
+  (list
+   ;; macOS: Spotlight says which files are documents, Quick Look
+   ;; renders them.
+   (list (cons :command "qlmanage")
+         (cons :supports #'agent-shell-markdown--macos-composite-content-p)
+         (cons :save #'agent-shell-markdown--macos-quick-look-preview))
+   (list (cons :command "mutool")
+         (cons :extensions '("pdf"))
+         (cons :save #'agent-shell-markdown--mutool-preview))
+   (list (cons :command "pdftoppm")
+         (cons :extensions '("pdf"))
+         (cons :save #'agent-shell-markdown--pdftoppm-preview))
+   (list (cons :command "gs")
+         (cons :extensions '("pdf"))
+         (cons :save #'agent-shell-markdown--ghostscript-preview)))
+  "Handlers rendering a document's first page as a PNG for inline display.
+
+A path on a line of its own, or the target of `![alt](url)' markup,
+naming a document one of these takes shows that document's first page
+in place, however many pages it has.  Each handler is an alist with the
+following keys:
+
+  :command     The executable name to look up via `executable-find'.
+  :extensions  File extensions (lowercase, without the dot) it takes.
+  :supports    A function taking a local file path, returning non-nil
+               when it takes that file.  Consulted for files its
+               :extensions don't name.
+  :save        A function taking the document's local path and the PNG
+               path to write, returning non-nil once it has written the
+               PNG.
+
+Handlers are tried in order.  The first whose :command is found on the
+system and which takes the file is used.  Set to nil to leave document
+paths as text.")
 
 (defvar agent-shell-markdown-prettify-tables t
   "When non-nil, render markdown tables with aligned columns.")
@@ -1547,17 +1597,6 @@ For example, the buffer \"see ![logo](logo.png)\" becomes
                  (attributes (when attribute-match
                                (agent-shell-markdown--parse-image-attributes
                                 (car attribute-match))))
-                 ;; How this image's max-width tracks the window, stored so
-                 ;; `agent-shell-markdown-rerender-images' can re-size it: an
-                 ;; explicit `{width=N%}' fraction (intrinsic to the markup),
-                 ;; or the symbol `default' when it comes from
-                 ;; `agent-shell-markdown-image-max-width' (re-read live on
-                 ;; resize and on `agent-shell-markdown-image-scale-increase',
-                 ;; so a changed setting applies).  Nil for a size the markup
-                 ;; itself fixes in pixels.
-                 (width-ratio (cond ((map-elt attributes :max-width-ratio))
-                                    ((map-elt attributes :max-width) nil)
-                                    (t 'default)))
                  (content-end (if attribute-match (cdr attribute-match) markup-end))
                  ;; Stash the original `![alt](url)' markup so
                  ;; `agent-shell-copy-as-markdown' round-trips the image back to
@@ -1574,31 +1613,56 @@ For example, the buffer \"see ![logo](logo.png)\" becomes
                         url
                         :image-cache-directory image-cache-directory
                         :allow-bare-relative t))
-                 ;; What `create-image' loads: `path', or a cached local
-                 ;; copy when `path' is remote.  RET still opens `path'.
-                 (image-path (when (and path
-                                        (image-supported-file-p path)
-                                        (display-graphic-p))
-                               (agent-shell-markdown--local-image-path
+                 ;; What `create-image' loads: `path', a cached local copy
+                 ;; when `path' is remote, or a document's first page.  RET
+                 ;; still opens `path'.
+                 (image-path (when path
+                               (agent-shell-markdown--displayable-image-path
                                 :path path
-                                :image-cache-directory image-cache-directory))))
+                                :image-cache-directory image-cache-directory)))
+                 (document (and image-path
+                                (not (image-supported-file-p path))))
+                 ;; How this image's max-width tracks the window, stored so
+                 ;; `agent-shell-markdown-rerender-images' can re-size it: an
+                 ;; explicit `{width=N%}' fraction (intrinsic to the markup),
+                 ;; or the symbol `default' when it comes from
+                 ;; `agent-shell-markdown-image-max-width' (re-read live on
+                 ;; resize and on `agent-shell-markdown-image-scale-increase',
+                 ;; so a changed setting applies), or `document' for a
+                 ;; document preview following
+                 ;; `agent-shell-markdown-document-max-size' instead.  Nil
+                 ;; for a size the markup itself fixes in pixels.
+                 (width-ratio (cond ((map-elt attributes :max-width-ratio))
+                                    ((map-elt attributes :max-width) nil)
+                                    (document 'document)
+                                    (t 'default))))
             (cond
              (image-path
-              (let ((image (create-image
-                            image-path nil nil
-                            :max-width (or (map-elt attributes :max-width)
-                                           (agent-shell-markdown--image-max-width))
-                            :max-height (map-elt attributes :max-height))))
+              (let* ((max-width (or (map-elt attributes :max-width)
+                                    (agent-shell-markdown--setting-max-width
+                                     width-ratio)))
+                     (image (create-image
+                             image-path nil nil
+                             :max-width max-width
+                             ;; A document following its setting fits a
+                             ;; square (see
+                             ;; `agent-shell-markdown-document-max-size').
+                             :max-height (or (map-elt attributes :max-height)
+                                             (when (eq width-ratio 'document)
+                                               max-width)))))
                 (image-flush image t)
                 (delete-region markup-start content-end)
                 (goto-char markup-start)
                 (insert placeholder)
                 (let* ((end (+ markup-start (length placeholder)))
-                       (open-action (lambda () (interactive)
-                                      (agent-shell-markdown-visit-file :file path)))
+                       (open-action (agent-shell-markdown--preview-open-action path))
                        (image-keymap (agent-shell-markdown--make-ret-binding-map
                                       open-action)))
                   (put-text-property markup-start end 'display image)
+                  (when document
+                    ;; So a reset knows which setting it goes back to.
+                    (put-text-property markup-start end
+                                       'agent-shell-markdown-image-document t))
                   (put-text-property markup-start end 'keymap image-keymap)
                   ;; Nothing about a displayed image says it's actionable, so
                   ;; echo what its keys do as the cursor enters.
@@ -1607,10 +1671,12 @@ For example, the buffer \"see ![logo](logo.png)\" becomes
                    (lambda ()
                      (agent-shell-markdown--image-hint
                       :action open-action
-                      :keymap image-keymap)))
+                      :keymap image-keymap
+                      :file path)))
                   ;; The mouse gets the same wording without a key in it.
                   ;; Resizing is left out: it's keys-only.
-                  (put-text-property markup-start end 'help-echo "Open image")
+                  (put-text-property markup-start end 'help-echo
+                                     (concat "Open: " (abbreviate-file-name path)))
                   ;; A hand pointer when over is enough. No need for `mouse-face'.
                   (put-text-property markup-start end 'pointer 'hand)
                   (when source
@@ -1644,28 +1710,34 @@ For example, the buffer \"see ![logo](logo.png)\" becomes
                                        'agent-shell-markdown-source source)))))))))))))
 
 (cl-defun agent-shell-markdown--replace-image-file-paths (&key avoid-ranges image-cache-directory)
-  "Render bare image-path lines as displayed images.
+  "Render bare path lines as images or document previews, or as links.
 
-A line that is solely a local path or `file://' URI ending in a
-supported image extension is treated like an `![alt](url)' image:
-when the path resolves to an existing image-supported file and a
+A line that is solely a local path or `file://' URI with a file
+extension is treated like an `![alt](url)' image: when the path
+resolves to an existing image-supported file, or a document one of
+`agent-shell-markdown-document-preview-handlers' takes (shown by its
+first page, see `agent-shell-markdown--displayable-image-path'), and a
 graphical display is available, the line text is left in place
 carrying a `display' property with the image and a keymap that
 opens the file, whose key is echoed along with the resizing ones as
 the cursor enters the image (see
-`agent-shell-markdown--image-hint').  Lines inside any of
-AVOID-RANGES are left untouched, as are unresolvable paths.  A path on
+`agent-shell-markdown--image-hint').  A path to any other existing
+file becomes a link opening it (see
+`agent-shell-markdown--linkify-url'), a path standing on a line of its
+own being something to open, unlike one passing by in prose.  Lines
+inside any of AVOID-RANGES are left untouched, as are unresolvable
+paths.  A path on
 a remote host, such as over TRAMP, is shown from a copy in
 IMAGE-CACHE-DIRECTORY, and left untouched when that is nil (see
 `agent-shell-markdown--local-image-path').
 
 For example, a buffer line containing just `/abs/path/img.png'
-renders the image in place of that text."
+renders the image in place of that text, and one containing just
+`/abs/path/notes.el' links to that file."
   (let* ((case-fold-search t)
-         (ext-re (regexp-opt image-file-name-extensions))
-         (regex (concat "^[ \t]*\\(\\(?:file://\\|[/~.]\\)[^ \t\n]*\\."
-                        ext-re
-                        "\\)[ \t]*$")))
+         ;; Any extension: whether it names an image or a document is
+         ;; settled once the path resolves.
+         (regex "^[ \t]*\\(\\(?:file://\\|[/~.]\\)[^ \t\n]*\\.[[:alnum:]]+\\)[ \t]*$"))
     (goto-char (point-min))
     (while (re-search-forward regex nil t)
       (let* ((line-start (match-beginning 0))
@@ -1679,17 +1751,22 @@ renders the image in place of that text."
                  (path-end (match-end 1))
                  (raw (buffer-substring-no-properties path-start path-end))
                  (resolved (agent-shell-markdown--resolve-image-url raw)))
-            (when-let* (((and resolved
-                              (image-supported-file-p resolved)
-                              (display-graphic-p)))
-                        (image-path (agent-shell-markdown--local-image-path
-                                     :path resolved
-                                     :image-cache-directory image-cache-directory)))
-              (let* ((image (create-image
+            (if-let* ((resolved)
+                      (image-path (agent-shell-markdown--displayable-image-path
+                                   :path resolved
+                                   :image-cache-directory image-cache-directory)))
+              (let* ((setting (if (image-supported-file-p resolved)
+                                  'default
+                                'document))
+                     (max-width (agent-shell-markdown--setting-max-width setting))
+                     (image (create-image
                              image-path nil nil
-                             :max-width (agent-shell-markdown--image-max-width)))
-                     (open-action (lambda () (interactive)
-                                    (agent-shell-markdown-visit-file :file resolved)))
+                             :max-width max-width
+                             ;; A document fits a square (see
+                             ;; `agent-shell-markdown-document-max-size').
+                             :max-height (when (eq setting 'document)
+                                           max-width)))
+                     (open-action (agent-shell-markdown--preview-open-action resolved))
                      (image-keymap (agent-shell-markdown--make-ret-binding-map
                                     open-action)))
                 (image-flush image t)
@@ -1702,25 +1779,36 @@ renders the image in place of that text."
                  (lambda ()
                    (agent-shell-markdown--image-hint
                     :action open-action
-                    :keymap image-keymap)))
+                    :keymap image-keymap
+                    :file resolved)))
                 ;; The mouse gets the same wording without a key in it.
                 ;; Resizing is left out: it's keys-only.
-                (put-text-property path-start path-end 'help-echo "Open image")
+                (put-text-property path-start path-end 'help-echo
+                                   (concat "Open: " (abbreviate-file-name resolved)))
                 ;; A hand pointer when over is enough. No need for `mouse-face'.
                 (put-text-property path-start path-end 'pointer 'hand)
                 ;; A bare-path image is sized by the default
-                ;; `agent-shell-markdown-image-max-width', so mark it
-                ;; `default' for `agent-shell-markdown-rerender-images' to
-                ;; re-read live.
+                ;; `agent-shell-markdown-image-max-width' (or
+                ;; `agent-shell-markdown-document-max-size' for a
+                ;; document), so mark it for
+                ;; `agent-shell-markdown-rerender-images' to re-read live.
                 (put-text-property path-start path-end
                                    'agent-shell-markdown-image-width-ratio
-                                   'default)
+                                   setting)
+                (when (eq setting 'document)
+                  ;; So a reset knows which setting it goes back to.
+                  (put-text-property path-start path-end
+                                     'agent-shell-markdown-image-document t))
                 (put-text-property
                  path-start path-end 'agent-shell-markdown-image-window-width
                  (agent-shell-markdown--displayed-window-width))
                 (add-text-properties path-start path-end
                                      '(agent-shell-markdown-frozen t
-                                                                   rear-nonsticky (agent-shell-markdown-frozen))))))))))))
+                                                                   rear-nonsticky (agent-shell-markdown-frozen))))
+              ;; Nothing to show in place, but a path standing on a line of
+              ;; its own names a file to open all the same.
+              (when resolved
+                (agent-shell-markdown--linkify-url path-start path-end))))))))))
 
 (cl-defun agent-shell-markdown--style-dividers (&key avoid-ranges)
   "Render `---' / `***' / `___' horizontal-rule lines as styled rules.
@@ -4257,19 +4345,28 @@ Creates a fresh image from the current one's file with the new
 property, and records WINDOW-WIDTH as the width it is now sized
 against.  A no-op unless the region actually holds a file image.
 
+A document preview whose markup asks for no width of its own is
+bounded by a square instead (see
+`agent-shell-markdown-document-max-size'), so its `:max-height' moves
+with MAX-WIDTH.
+
 An image already at MAX-WIDTH only gets WINDOW-WIDTH recorded: a
 pixel-sized image sees the same MAX-WIDTH at every window width, so
 re-creating and flushing it on each resize would be wasted work."
   (when-let* ((image (get-text-property start 'display))
               ((eq (car-safe image) 'image))
               (file (image-property image :file)))
-    (when-let* (((not (eql max-width (image-property image :max-width))))
-                (resized (create-image
-                          file nil nil
-                          :max-width max-width
-                          :max-height (image-property image :max-height))))
-      (image-flush resized t)
-      (put-text-property start end 'display resized))
+    (let ((max-height (if (agent-shell-markdown--boxed-image-p start)
+                          max-width
+                        (image-property image :max-height))))
+      (when-let* (((not (and (eql max-width (image-property image :max-width))
+                             (eql max-height (image-property image :max-height)))))
+                  (resized (create-image
+                            file nil nil
+                            :max-width max-width
+                            :max-height max-height)))
+        (image-flush resized t)
+        (put-text-property start end 'display resized)))
     (put-text-property start end
                        'agent-shell-markdown-image-window-width window-width)))
 
@@ -4279,14 +4376,15 @@ re-creating and flushing it on each resize would be wasted work."
 Each image sized against the window carries, on
 `agent-shell-markdown-image-width-ratio', how its width tracks the
 window: an explicit `{width=N%}' fraction, or the symbol `default'
-when it comes from `agent-shell-markdown-image-max-width'.  It also
+when it comes from `agent-shell-markdown-image-max-width' (`document'
+when from `agent-shell-markdown-document-max-size').  It also
 carries the window pixel width it was sized against on
 `agent-shell-markdown-image-window-width' (see
 `agent-shell-markdown--replace-images').  For only those images whose
 stored width differs from the display, this recomputes `:max-width' at
-the current width -- from the stored fraction, or, for `default', by
-re-reading `agent-shell-markdown-image-max-width' live so a changed
-setting applies.
+the current width -- from the stored fraction, or, for `default' and
+`document', by re-reading their setting live so a changed setting
+applies.
 Images the markup itself sizes in pixels carry no ratio and are left
 untouched; an image first sized off-screen or at another width is
 re-sized once shown at a different width.
@@ -4320,7 +4418,7 @@ the current width, so it is safe to call on display and on resize."
                  beg (prop-match-end match)
                  (if (numberp ratio)
                      (round (* ratio width))
-                   (agent-shell-markdown--image-max-width))
+                   (agent-shell-markdown--setting-max-width ratio))
                  width))))))
       (restore-buffer-modified-p modified))))
 
@@ -4332,8 +4430,9 @@ image in the buffer does.  Either way that includes the ones the
 markdown sizes itself (`{width=300}' or `{width=50%}'): widening a
 whole buffer that visibly skipped some of its images would be no use.
 
-A buffer-wide step moves `agent-shell-markdown-image-max-width'
-buffer-locally, for the images following it, and steps each remaining
+A buffer-wide step moves `agent-shell-markdown-image-max-width' and
+`agent-shell-markdown-document-max-size' buffer-locally, for the
+images following them, and steps each remaining
 image on its own size.  Nothing outside the buffer changes: not the
 setting, not another buffer's images.
 
@@ -4381,19 +4480,20 @@ being nothing to reset."
   "Step the image at point, or every image in the buffer, by DIRECTION.
 DIRECTION is 1 to widen or -1 to narrow.  Falls back to the whole
 buffer when point isn't on an image, stepping
-`agent-shell-markdown-image-max-width' buffer-locally for the images
-following it and each remaining image on its own size.  See
+`agent-shell-markdown-image-max-width' and
+`agent-shell-markdown-document-max-size' buffer-locally for the images
+following them and each remaining image on its own size.  See
 `agent-shell-markdown-image-scale-increase' for the step sizes."
   (unless (agent-shell-markdown--scale-image-at-point :direction direction)
     ;; Buffer-local, so scaling one buffer leaves the user's setting (and
     ;; every other buffer's images) alone.  Stepping reads the effective
     ;; value, so the first step starts from whatever they configured.
     (setq-local agent-shell-markdown-image-max-width
-                (if (floatp agent-shell-markdown-image-max-width)
-                    (agent-shell-markdown--step-ratio
-                     agent-shell-markdown-image-max-width direction)
-                  (agent-shell-markdown--step-pixels
-                   agent-shell-markdown-image-max-width direction)))
+                (agent-shell-markdown--step-max-width
+                 agent-shell-markdown-image-max-width direction))
+    (setq-local agent-shell-markdown-document-max-size
+                (agent-shell-markdown--step-max-width
+                 agent-shell-markdown-document-max-size direction))
     (agent-shell-markdown--scale-self-sized-images :direction direction)
     (agent-shell-markdown-rerender-images :force t)
     (message "Image width: %s"
@@ -4435,8 +4535,8 @@ the window and a `{width=300}' one 350 pixels."
                    (end (prop-match-end match))
                    (ratio (get-text-property
                            start 'agent-shell-markdown-image-width-ratio)))
-              ;; `default' images follow the setting stepped by the caller,
-              ;; so they're left for its re-render.
+              ;; `default' and `document' images follow the settings
+              ;; stepped by the caller, so they're left for its re-render.
               (cond ((numberp ratio)
                      (put-text-property start end
                                         'agent-shell-markdown-image-width-ratio
@@ -4525,9 +4625,10 @@ whole buffer."
 (defun agent-shell-markdown--reset-images ()
   "Return non-nil after re-sizing every image in the buffer to its rendered size.
 
-Also drops the buffer's own `agent-shell-markdown-image-max-width'
-\(see `agent-shell-markdown--scale-images'), so images following that
-setting go back to the width it is configured with.
+Also drops the buffer's own `agent-shell-markdown-image-max-width' and
+`agent-shell-markdown-document-max-size' (see
+`agent-shell-markdown--scale-images'), so images following those
+settings go back to the widths they are configured with.
 
 Nil when the buffer holds no image and carries no scaling of its own,
 there being nothing to reset, or when it isn't displayed, there being
@@ -4538,11 +4639,14 @@ no width to measure ratios against."
     (let ((modified (buffer-modified-p))
           (inhibit-read-only t)
           (buffer-undo-list t)
-          (scaled (local-variable-p 'agent-shell-markdown-image-max-width))
+          (scaled (or (local-variable-p 'agent-shell-markdown-image-max-width)
+                      (local-variable-p 'agent-shell-markdown-document-max-size)))
           (count 0))
-      ;; Before re-sizing, so `default'-sized images resolve against the
-      ;; configured width rather than this buffer's stepped one.
+      ;; Before re-sizing, so `default'- and `document'-sized images
+      ;; resolve against the configured widths rather than this buffer's
+      ;; stepped ones.
       (kill-local-variable 'agent-shell-markdown-image-max-width)
+      (kill-local-variable 'agent-shell-markdown-document-max-size)
       (save-excursion
         (goto-char (point-min))
         (let (match)
@@ -4567,7 +4671,9 @@ WINDOW-WIDTH is the window body width to resolve ratios against.
 
 Restores the sizing `agent-shell-markdown--replace-images' gave the
 image: the width its stashed markdown asks for, or, absent one,
-tracking `agent-shell-markdown-image-max-width' on `default' again.
+tracking `agent-shell-markdown-image-max-width' on `default' again
+\(`agent-shell-markdown-document-max-size' on `document', for a
+document preview).
 
 For example, an image stashing `![a](a.png){width=300}' is re-sized
 to 300 and 300 returned, whatever it had been scaled to; one stashing
@@ -4577,9 +4683,9 @@ to 300 and 300 returned, whatever it had been scaled to; one stashing
          ;; image's ratio, so a reset image is sized as first rendered.
          (ratio (cond ((map-elt attributes :max-width-ratio))
                       ((map-elt attributes :max-width) nil)
-                      (t 'default)))
+                      (t (agent-shell-markdown--image-setting start))))
          (max-width (cond ((numberp ratio) (round (* ratio window-width)))
-                          (ratio (agent-shell-markdown--image-max-width))
+                          (ratio (agent-shell-markdown--setting-max-width ratio))
                           (t (map-elt attributes :max-width)))))
     (if ratio
         (put-text-property start end
@@ -4728,18 +4834,20 @@ text at the start of the buffer, returns (1 . 3)."
 (defun agent-shell-markdown--image-tracked-ratio (position)
   "Return the window fraction the image at POSITION tracks, or nil.
 That's its `{width=N%}' fraction, or, for an image following
-`agent-shell-markdown-image-max-width', that setting when it is a
+`agent-shell-markdown-image-max-width' (a document preview following
+`agent-shell-markdown-document-max-size'), that setting when it is a
 ratio.  Nil for an image sized in pixels, which doesn't track the
 window.
 
 For example, returns 0.5 for a `{width=50%}' image, 0.4 for one
 following the setting while it holds 0.4, and nil for a `{width=300}'
 one or one following the setting while it holds 300."
-  (if (eq (get-text-property position 'agent-shell-markdown-image-width-ratio)
-          'default)
-      (when (floatp agent-shell-markdown-image-max-width)
-        agent-shell-markdown-image-max-width)
-    (get-text-property position 'agent-shell-markdown-image-width-ratio)))
+  (pcase (get-text-property position 'agent-shell-markdown-image-width-ratio)
+    ('default (when (floatp agent-shell-markdown-image-max-width)
+                agent-shell-markdown-image-max-width))
+    ('document (when (floatp agent-shell-markdown-document-max-size)
+                 agent-shell-markdown-document-max-size))
+    (ratio ratio)))
 
 (defun agent-shell-markdown--step-ratio (ratio direction)
   "Return RATIO stepped by 0.1 in DIRECTION, within 0.1 and the full window.
@@ -4748,6 +4856,16 @@ DIRECTION is 1 to widen or -1 to narrow, so 0.4 steps to 0.5 and
   ;; Re-round to a tenth so repeated steps stay on 0.1 boundaries
   ;; rather than drifting with float error.
   (min 1.0 (max 0.1 (/ (round (* 10 (+ ratio (* direction 0.1)))) 10.0))))
+
+(defun agent-shell-markdown--step-max-width (max-width direction)
+  "Return MAX-WIDTH, a ratio or pixels, stepped in DIRECTION.
+See `agent-shell-markdown--step-ratio' and
+`agent-shell-markdown--step-pixels'.
+
+For example, with DIRECTION 1, 0.4 steps to 0.5 and 300 to 350."
+  (if (floatp max-width)
+      (agent-shell-markdown--step-ratio max-width direction)
+    (agent-shell-markdown--step-pixels max-width direction)))
 
 (defun agent-shell-markdown--step-pixels (pixels direction)
   "Return PIXELS stepped by 50 in DIRECTION, no narrower than 50.
@@ -5377,26 +5495,32 @@ nil (its key is unbound there) leaves the echo area alone."
             (when-let* ((text (funcall hint)))
               (message "%s" text))))))
 
-(cl-defun agent-shell-markdown--image-hint (&key action keymap)
+(cl-defun agent-shell-markdown--image-hint (&key action keymap file)
   "Return the hint text for an image ACTION opens via KEYMAP.
 
-Names the key that opens the image, followed by whichever of the keys
-that widen, narrow and reset it are bound here.  Resizing is bound at
-mode level (see `agent-shell-viewport-view-mode-map'), so an image
-carries no keys of its own for it -- the hint is what makes it
-discoverable.  Returns nil when not even ACTION is bound.
+Names the key that opens the image and FILE, the path it opens, as a
+link's hint names its target (abbreviated, as in `~/', see
+`abbreviate-file-name').  Then follow whichever of the keys that
+widen, narrow and reset it are bound here.
+Resizing is bound at mode level (see
+`agent-shell-viewport-view-mode-map'), so an image carries no keys of
+its own for it -- the hint is what makes it discoverable.  Returns nil
+when not even ACTION is bound.
 
 Each resizing action is looked up under either name it goes by:
 `agent-shell-mode' binds its own wrappers, so `+' still self-inserts
 while typing a prompt, where the viewport binds the commands below
 directly.
 
-For example, this returns \"Press RET to open image, +/-/0 to
-resize\" in a shell buffer, and \"Press RET to open image\" where
-resizing isn't bound."
-  (when-let* ((open-hint (agent-shell-markdown--action-hint :action action
-                                                            :keymap keymap
-                                                            :verb "open image")))
+For example, with FILE \"/tmp/a.png\" this returns \"Press RET to
+open: /tmp/a.png, +/-/0 to resize\" in a shell buffer, and \"Press
+RET to open: /tmp/a.png\" where resizing isn't bound.
+FILE \"/home/me/a.png\", in home directory /home/me, reads
+\"~/a.png\"."
+  (when-let* ((open-hint (agent-shell-markdown--action-hint
+                          :action action
+                          :keymap keymap
+                          :verb (concat "open: " (abbreviate-file-name file)))))
     (concat
      open-hint
      (when-let* ((scale-keys (seq-keep
@@ -5626,14 +5750,17 @@ Return non-nil if handled, nil otherwise.
 Text/navigable files open in Emacs, jumping to the `#Lnnn' line when URL
 carries one and selecting the lines when it carries a `#Lnnn-Lnnn'
 range (see `agent-shell-markdown-visit-file').  So do images Emacs can
-display, like \"file:///tmp/meme.png\" in a graphical frame.  Other
-binary files (which Emacs can't usefully display) instead prompt to
-open with the operating system's default program, ignoring any line (a
-line number is meaningless for binary)."
+display, like \"file:///tmp/meme.png\" in a graphical frame, and PDFs
+there too (shown by `doc-view' or the like), matching what RET on their
+first-page preview opens.  Other binary files (which Emacs can't
+usefully display) instead prompt to open with the operating system's
+default program, ignoring any line (a line number is meaningless for
+binary)."
   (when-let* ((parsed (agent-shell-markdown--parse-local-link url)))
     (if (and (agent-shell-markdown--binary-file-p (map-elt parsed :file))
              (not (and (display-images-p)
-                       (image-supported-file-p (map-elt parsed :file)))))
+                       (or (image-supported-file-p (map-elt parsed :file))
+                           (agent-shell-markdown--pdf-file-p (map-elt parsed :file))))))
         (agent-shell-markdown--open-externally (map-elt parsed :file))
       (agent-shell-markdown-visit-file
        :file (map-elt parsed :file)
@@ -5957,6 +6084,201 @@ For example, \"/tmp/a.png\" returns \"/tmp/a.png\", whereas
           (copy-file path cache-path t)
           cache-path)))))
 
+(defconst agent-shell-markdown--document-preview-timeout 10
+  "Seconds a document preview command may run before it is abandoned.")
+
+(defvar agent-shell-markdown--document-preview-failures (make-hash-table :test 'equal)
+  "Document preview PNG paths that failed to render, so they aren't retried.")
+
+(defun agent-shell-markdown--pdf-file-p (path)
+  "Return non-nil when PATH names a PDF, judging by its extension.
+
+For example, \"/tmp/report.PDF\" returns t and \"/tmp/talk.key\" nil."
+  (equal (downcase (or (file-name-extension path) "")) "pdf"))
+
+(defun agent-shell-markdown--run-document-command (command &optional buffer)
+  "Return non-nil when COMMAND exits successfully in time.
+
+Runs COMMAND, a list of program and arguments, inserting its output into
+BUFFER when given.  Gives up, killing it, once it outlives
+`agent-shell-markdown--document-preview-timeout', as Quick Look does on
+some files.  COMMAND gets no input, so a password-protected file fails
+rather than prompting.
+
+For example, (\"gs\" \"--version\") returns t, with the version in
+BUFFER when given."
+  (let ((process (make-process :name "agent-shell-document-preview"
+                               :command command
+                               :buffer buffer
+                               :connection-type 'pipe
+                               :sentinel #'ignore
+                               :noquery t))
+        (deadline (+ (float-time) agent-shell-markdown--document-preview-timeout)))
+    (process-send-eof process)
+    (while (and (process-live-p process)
+                (< (float-time) deadline))
+      ;; This runs mid-render, so an integer JUST-THIS-ONE keeps other
+      ;; processes' filters and timers from running in the meantime.
+      (accept-process-output process 0.05 nil 1))
+    (if (process-live-p process)
+        (progn
+          (delete-process process)
+          nil)
+      ;; Collect any output still in flight when it exited.
+      (while (accept-process-output process 0 nil 1))
+      (zerop (process-exit-status process)))))
+
+(defun agent-shell-markdown--macos-composite-content-p (file)
+  "Return non-nil when macOS classifies FILE as a document.
+
+That is when the content types Spotlight reports for FILE (via mdls)
+include `public.composite-content', as PDF, Office, Pages, Numbers and
+Keynote files do, while plain text, source code, images and video
+don't.
+
+For example, returns non-nil for \"/tmp/talk.key\" and nil for
+\"/tmp/notes.el\"."
+  (with-temp-buffer
+    (and (agent-shell-markdown--run-document-command
+          (list "mdls" "-raw" "-name" "kMDItemContentTypeTree" file)
+          (current-buffer))
+         (progn
+           (goto-char (point-min))
+           (search-forward "\"public.composite-content\"" nil t)))))
+
+(defun agent-shell-markdown--macos-quick-look-preview (file png)
+  "Return non-nil once Quick Look has rendered FILE's first page into PNG.
+
+qlmanage writes its thumbnail as FILE's name plus \".png\" into a
+directory of its own, so it renders into a temporary one and the result
+is moved to PNG."
+  (let ((directory (make-temp-file "agent-shell-quick-look" t)))
+    (unwind-protect
+        (when-let* (((agent-shell-markdown--run-document-command
+                      (list "qlmanage" "-t" "-s" "800" "-o" directory file)))
+                    (thumbnail (expand-file-name
+                                (concat (file-name-nondirectory file) ".png")
+                                directory))
+                    ((file-exists-p thumbnail)))
+          (rename-file thumbnail png t)
+          t)
+      (delete-directory directory t))))
+
+(defun agent-shell-markdown--mutool-preview (pdf png)
+  "Return non-nil once mutool has rendered the first page of PDF into PNG."
+  (agent-shell-markdown--run-document-command
+   (list "mutool" "draw" "-r" "150" "-o" png pdf "1")))
+
+(defun agent-shell-markdown--pdftoppm-preview (pdf png)
+  "Return non-nil once pdftoppm has rendered the first page of PDF into PNG."
+  (agent-shell-markdown--run-document-command
+   ;; pdftoppm appends the .png extension itself.
+   (list "pdftoppm" "-png" "-r" "150" "-f" "1" "-l" "1" "-singlefile"
+         pdf (file-name-sans-extension png))))
+
+(defun agent-shell-markdown--ghostscript-preview (pdf png)
+  "Return non-nil once Ghostscript has rendered the first page of PDF into PNG."
+  (agent-shell-markdown--run-document-command
+   (list "gs" "-q" "-dSAFER" "-dBATCH" "-dNOPAUSE"
+         "-sDEVICE=png16m" "-r150" "-dFirstPage=1" "-dLastPage=1"
+         ;; Ghostscript reads `%' in the output file as a page number
+         ;; format.
+         (concat "-sOutputFile=" (string-replace "%" "%%" png))
+         pdf)))
+
+(defun agent-shell-markdown--document-preview-handler (file)
+  "Return the first of `agent-shell-markdown-document-preview-handlers' for FILE.
+
+That is the first whose `:command' is installed and which takes FILE,
+by its `:extensions' or its `:supports' function.  A `:supports'
+function only sees local files, querying a remote one being too slow to
+do mid-render.  Nil when no handler takes FILE.
+
+For example, on macOS \"/tmp/talk.key\" returns the Quick Look handler,
+and elsewhere \"/tmp/report.pdf\" returns the first PDF converter
+installed."
+  (let ((extension (downcase (or (file-name-extension file) ""))))
+    (seq-find (lambda (handler)
+                (and (executable-find (map-elt handler :command))
+                     (or (member extension (map-elt handler :extensions))
+                         (when-let* ((supports (map-elt handler :supports))
+                                     ((not (file-remote-p file))))
+                           (funcall supports file)))))
+              agent-shell-markdown-document-preview-handlers)))
+
+(cl-defun agent-shell-markdown--document-preview-path (&key file handler image-cache-directory)
+  "Return a PNG in IMAGE-CACHE-DIRECTORY showing FILE's first page, or nil.
+
+FILE is a local document, rendered by HANDLER's `:save' (see
+`agent-shell-markdown-document-preview-handlers') the first time it is
+seen.  The PNG is named from the md5 of FILE and its modification time,
+so a re-render reuses it while an edited FILE is rendered afresh.  A
+FILE that fails to render isn't retried for the rest of the session.
+Returns nil when IMAGE-CACHE-DIRECTORY is nil, or rendering fails.
+
+For example, \"/tmp/report.pdf\" returns a path like
+\"IMAGE-CACHE-DIRECTORY/3f2a...9c.png\"."
+  (when-let* (((stringp image-cache-directory))
+              (modified (file-attribute-modification-time
+                         (ignore-errors (file-attributes file))))
+              (png (expand-file-name
+                    (format "%s.png" (md5 (format "document-preview|%s|%s" file modified)))
+                    image-cache-directory)))
+    (cond
+     ((file-exists-p png) png)
+     ((gethash png agent-shell-markdown--document-preview-failures) nil)
+     ((ignore-errors
+        (make-directory image-cache-directory t)
+        (and (funcall (map-elt handler :save) file png)
+             (file-exists-p png)))
+      png)
+     (t
+      ;; Don't leave a partial PNG behind to be taken for a finished one.
+      (ignore-errors (delete-file png))
+      (puthash png t agent-shell-markdown--document-preview-failures)
+      nil))))
+
+(cl-defun agent-shell-markdown--displayable-image-path (&key path image-cache-directory)
+  "Return a local image file that shows PATH inline, or nil.
+
+For an image Emacs supports, that is PATH itself, or a copy in
+IMAGE-CACHE-DIRECTORY when PATH is remote (see
+`agent-shell-markdown--local-image-path').  For a document one of
+`agent-shell-markdown-document-preview-handlers' takes, it is a PNG of
+its first page (see `agent-shell-markdown--document-preview-path').
+Returns nil for any other file, and on a non-graphical display.
+
+For example, \"/tmp/a.png\" returns \"/tmp/a.png\", whereas
+\"/tmp/report.pdf\" returns a path like
+\"IMAGE-CACHE-DIRECTORY/3f2a...9c.png\"."
+  (when (display-graphic-p)
+    (if (image-supported-file-p path)
+        (agent-shell-markdown--local-image-path
+         :path path
+         :image-cache-directory image-cache-directory)
+      (when-let* ((handler (agent-shell-markdown--document-preview-handler path))
+                  (local (agent-shell-markdown--local-image-path
+                          :path path
+                          :image-cache-directory image-cache-directory)))
+        (agent-shell-markdown--document-preview-path
+         :file local
+         :handler handler
+         :image-cache-directory image-cache-directory)))))
+
+(defun agent-shell-markdown--preview-open-action (path)
+  "Return a command opening PATH, shown inline as an image or document.
+
+Images and PDFs open in Emacs (see `agent-shell-markdown-visit-file'),
+whereas other documents, which Emacs can't usefully show, prompt to
+open with the operating system's default program (see
+`agent-shell-markdown--open-externally')."
+  (if (or (image-supported-file-p path)
+          (agent-shell-markdown--pdf-file-p path))
+      (lambda () (interactive)
+        (agent-shell-markdown-visit-file :file path))
+    (lambda () (interactive)
+      (agent-shell-markdown--open-externally path))))
+
 (cl-defun agent-shell-markdown--resolve-image-url (url &key image-cache-directory allow-bare-relative)
   "Resolve image URL to an absolute local file path, or nil.
 Handles http(s) URLs (downloaded into IMAGE-CACHE-DIRECTORY and cached via
@@ -6006,18 +6328,65 @@ path."
                 ((ignore-errors (file-exists-p expanded))))
       expanded)))
 
-(defun agent-shell-markdown--image-max-width ()
-  "Return the maximum image width in pixels.
-Resolves `agent-shell-markdown-image-max-width' which may be an integer
-\(pixels) or a float between 0 and 1 (ratio of window body width)."
-  (if (floatp agent-shell-markdown-image-max-width)
+(defun agent-shell-markdown--max-width-pixels (max-width)
+  "Return MAX-WIDTH in pixels.
+MAX-WIDTH may be an integer (pixels) or a float between 0 and 1 (ratio
+of window body width), as `agent-shell-markdown-image-max-width' is.
+
+For example, 300 returns 300, and 0.4 returns 400 in a window 1000
+pixels wide."
+  (if (floatp max-width)
       ;; Prefer a window actually showing this buffer (any frame); only
       ;; guess with `frame-first-window' when none does.
       (let ((window (or (get-buffer-window (current-buffer) t)
                         (frame-first-window))))
-        (round (* agent-shell-markdown-image-max-width
-                  (window-body-width window t))))
-    agent-shell-markdown-image-max-width))
+        (round (* max-width (window-body-width window t))))
+    max-width))
+
+(defun agent-shell-markdown--image-max-width ()
+  "Return the maximum image width in pixels.
+Resolves `agent-shell-markdown-image-max-width' (see
+`agent-shell-markdown--max-width-pixels')."
+  (agent-shell-markdown--max-width-pixels agent-shell-markdown-image-max-width))
+
+(defun agent-shell-markdown--document-max-size ()
+  "Return the maximum document preview size in pixels.
+Resolves `agent-shell-markdown-document-max-size' (see
+`agent-shell-markdown--max-width-pixels')."
+  (agent-shell-markdown--max-width-pixels agent-shell-markdown-document-max-size))
+
+(defun agent-shell-markdown--setting-max-width (setting)
+  "Return the pixel width of the max-width SETTING an image follows.
+SETTING is `document' for a document preview following
+`agent-shell-markdown-document-max-size', and `default' for an image
+following `agent-shell-markdown-image-max-width'.
+
+For example, with those set to 200 and 0.4 in a window 1000 pixels
+wide, `document' returns 200 and `default' returns 400."
+  (if (eq setting 'document)
+      (agent-shell-markdown--document-max-size)
+    (agent-shell-markdown--image-max-width)))
+
+(defun agent-shell-markdown--boxed-image-p (position)
+  "Return non-nil when the image at POSITION is sized to fit a square.
+That's a document preview whose markup asks for no width of its own
+(see `agent-shell-markdown-document-max-size'), however it has been
+scaled since."
+  (and (get-text-property position 'agent-shell-markdown-image-document)
+       (not (map-elt (agent-shell-markdown--image-source-attributes position)
+                     :max-width))))
+
+(defun agent-shell-markdown--image-setting (position)
+  "Return the max-width setting the image at POSITION follows when unsized.
+That's `document' for a document preview (see
+`agent-shell-markdown-document-max-size') and `default' for any
+other image (see `agent-shell-markdown-image-max-width').
+
+For example, on a PDF's first page returns `document', and on a
+rendered `![logo](logo.png)' returns `default'."
+  (if (get-text-property position 'agent-shell-markdown-image-document)
+      'document
+    'default))
 
 (defun agent-shell-markdown--image-attribute-pixels (value dimension)
   "Resolve a Pandoc image-attribute VALUE to a pixel count for DIMENSION.

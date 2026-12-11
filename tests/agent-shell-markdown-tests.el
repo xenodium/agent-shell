@@ -718,8 +718,17 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal "Press RET to open image" echoed))))
+            (should (equal (concat "Press RET to open: " image-file) echoed))))
       (delete-file image-file))))
+
+(ert-deftest agent-shell-markdown-image-hint-abbreviates-file-test ()
+  "Test `agent-shell-markdown--image-hint' shortens FILE under home to `~/'."
+  (let ((action (lambda () (interactive))))
+    (should (equal "Press RET to open: ~/report.pdf"
+                   (agent-shell-markdown--image-hint
+                    :action action
+                    :keymap (agent-shell-markdown--make-ret-binding-map action)
+                    :file (expand-file-name "report.pdf" "~"))))))
 
 (ert-deftest agent-shell-markdown-image-hints-resize-keys ()
   ;; Resizing is bound at mode level rather than on the image itself, so
@@ -750,7 +759,8 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal "Press RET to open image, +/-/0 to resize" echoed))))
+            (should (equal (format "Press RET to open: %s, +/-/0 to resize" image-file)
+                           echoed))))
       (delete-file image-file))))
 
 (ert-deftest agent-shell-markdown-image-hints-shell-resize-keys ()
@@ -783,7 +793,8 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal "Press RET to open image, +/-/0 to resize" echoed))))
+            (should (equal (format "Press RET to open: %s, +/-/0 to resize" image-file)
+                           echoed))))
       (delete-file image-file))))
 
 (ert-deftest agent-shell-markdown-image-file-path-hints-open-key ()
@@ -805,7 +816,7 @@ it is still picked up by the bare-URL linkifier."
             (goto-char (point-min))
             (funcall (seq-first (get-text-property (point) 'cursor-sensor-functions))
                      nil nil 'entered)
-            (should (equal "Press RET to open image" echoed))))
+            (should (equal (concat "Press RET to open: " image-file) echoed))))
       (delete-file image-file))))
 
 (ert-deftest agent-shell-markdown-remote-image-link-hints-open-key ()
@@ -872,13 +883,13 @@ it is still picked up by the bare-URL linkifier."
           (with-temp-buffer
             (insert (format "![svg graphics](%s)\n" image-file))
             (agent-shell-markdown-replace-markup :render-images t)
-            (should (equal "Open image"
+            (should (equal (concat "Open: " image-file)
                            (get-text-property (point-min) 'help-echo))))
           ;; Same for a bare image path on its own line.
           (with-temp-buffer
             (insert (format "%s\n" image-file))
             (agent-shell-markdown-replace-markup :render-images t)
-            (should (equal "Open image"
+            (should (equal (concat "Open: " image-file)
                            (get-text-property (point-min) 'help-echo)))))
       (delete-file image-file))))
 
@@ -5054,6 +5065,354 @@ yields nil."
                          :path "/ssh:host:/tmp/c.png" :image-cache-directory cache))))
       (delete-directory cache t))))
 
+(defun agent-shell-markdown-tests--fake-document-handlers (&optional extensions)
+  "Return handlers taking EXTENSIONS (default pdf and key) with a fake :save.
+The :save writes a stand-in PNG, so rendering needs no real converter.
+Its :command is `emacs', which `executable-find' is stubbed to find."
+  (list (list (cons :command "emacs")
+              (cons :extensions (or extensions '("pdf" "key")))
+              (cons :save (lambda (_file png)
+                            (with-temp-file png (insert "png"))
+                            t)))))
+
+(defun agent-shell-markdown-tests--png-size (png)
+  "Return PNG's (WIDTH . HEIGHT), read off its header."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally png nil 16 24)
+    (let ((number (lambda (from)
+                    (seq-reduce (lambda (total byte) (+ (* total 256) byte))
+                                (buffer-substring from (+ from 4)) 0))))
+      (cons (funcall number 1) (funcall number 5)))))
+
+(ert-deftest agent-shell-markdown--document-preview-handler-test ()
+  "Test `agent-shell-markdown--document-preview-handler' picks a handler.
+
+The first handler whose command is installed and which takes the file,
+by extension or `:supports', wins.  `:supports' never sees remote files."
+  (let* ((asked nil)
+         (missing (list (cons :command "missing")
+                        (cons :extensions '("pdf"))))
+         (querying (list (cons :command "present")
+                         (cons :supports (lambda (file)
+                                           (push file asked)
+                                           (string-suffix-p ".key" file)))))
+         (pdf-only (list (cons :command "present")
+                         (cons :extensions '("pdf"))))
+         (agent-shell-markdown-document-preview-handlers
+          (list missing querying pdf-only)))
+    (cl-letf (((symbol-function 'executable-find)
+               (lambda (command &rest _) (equal command "present"))))
+      ;; The missing command's handler is skipped; `querying' is asked
+      ;; first but declines, so `pdf-only' takes it, case-insensitively.
+      (should (eq (agent-shell-markdown--document-preview-handler "/tmp/a.PDF")
+                  pdf-only))
+      (should (equal asked '("/tmp/a.PDF")))
+      (should (eq (agent-shell-markdown--document-preview-handler "/tmp/talk.key")
+                  querying))
+      (should-not (agent-shell-markdown--document-preview-handler "/tmp/notes.el"))
+      ;; Remote files are only matched by extension.
+      (setq asked nil)
+      (should-not (agent-shell-markdown--document-preview-handler
+                   "/ssh:host:/tmp/talk.key"))
+      (should (eq (agent-shell-markdown--document-preview-handler
+                   "/ssh:host:/tmp/a.pdf")
+                  pdf-only))
+      (should-not asked))
+    (let ((agent-shell-markdown-document-preview-handlers nil))
+      (should-not (agent-shell-markdown--document-preview-handler "/tmp/a.pdf")))))
+
+(ert-deftest agent-shell-markdown--document-preview-path-test ()
+  "Test `agent-shell-markdown--document-preview-path'.
+
+A document's first page is rendered into the cache once per
+modification time, a failed rendering is neither kept nor retried, and
+without a cache there is no preview."
+  (let* ((cache (make-temp-file "agent-shell-document-cache" t))
+         (pdf (make-temp-file "agent-shell-test" nil ".pdf"))
+         (agent-shell-markdown--document-preview-failures (make-hash-table :test 'equal))
+         (renders 0)
+         (succeeding (list (cons :save (lambda (_file png)
+                                         (setq renders (1+ renders))
+                                         (with-temp-file png (insert "png"))
+                                         t))))
+         (failing (list (cons :save (lambda (_file png)
+                                      (setq renders (1+ renders))
+                                      (with-temp-file png (insert "partial"))
+                                      nil)))))
+    (unwind-protect
+        (progn
+          (let ((first (agent-shell-markdown--document-preview-path
+                        :file pdf :handler succeeding :image-cache-directory cache)))
+            (should (string-prefix-p (file-name-as-directory cache) first))
+            (should (string-suffix-p ".png" first))
+            (should (file-exists-p first))
+            ;; Rendering again reuses the PNG.
+            (should (equal (agent-shell-markdown--document-preview-path
+                            :file pdf :handler succeeding :image-cache-directory cache)
+                           first))
+            (should (= renders 1))
+            ;; An edited document is rendered afresh.
+            (set-file-times pdf (time-add (current-time) 60))
+            (should-not (equal (agent-shell-markdown--document-preview-path
+                                :file pdf :handler succeeding :image-cache-directory cache)
+                               first))
+            (should (= renders 2)))
+          ;; No cache: no preview.
+          (should-not (agent-shell-markdown--document-preview-path
+                       :file pdf :handler succeeding :image-cache-directory nil))
+          (should (= renders 2))
+          ;; A failed rendering leaves no partial PNG, and isn't retried.
+          (set-file-times pdf (time-add (current-time) 120))
+          (should-not (agent-shell-markdown--document-preview-path
+                       :file pdf :handler failing :image-cache-directory cache))
+          (should-not (agent-shell-markdown--document-preview-path
+                       :file pdf :handler failing :image-cache-directory cache))
+          (should (= renders 3))
+          (should (= (length (directory-files cache nil "\\.png\\'")) 2)))
+      (delete-file pdf)
+      (delete-directory cache t))))
+
+(ert-deftest agent-shell-markdown-document-renders-first-page-test ()
+  "Test documents show their first page and open the document itself.
+
+Covers both `![alt](url)' markup and bare path lines, sized by
+`agent-shell-markdown-document-max-size' rather than
+`agent-shell-markdown-image-max-width'.  RET opens a PDF in Emacs and
+any other document with the operating system."
+  (let ((cache (make-temp-file "agent-shell-document-cache" t))
+        (pdf (make-temp-file "agent-shell-test" nil ".pdf"))
+        (key (make-temp-file "agent-shell-test" nil ".key"))
+        (agent-shell-markdown--document-preview-failures (make-hash-table :test 'equal))
+        (agent-shell-markdown-document-preview-handlers
+         (agent-shell-markdown-tests--fake-document-handlers))
+        (agent-shell-markdown-image-max-width 400)
+        (agent-shell-markdown-document-max-size 100)
+        (opened nil)
+        (echoed nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) t))
+                  ((symbol-function 'display-graphic-p) (lambda (&optional _d) t))
+                  ((symbol-function 'create-image)
+                   (lambda (file &optional _type _data-p &rest props)
+                     (append (list 'image :type 'png :file file) props)))
+                  ((symbol-function 'image-flush) (lambda (&rest _) nil))
+                  ((symbol-function 'agent-shell-markdown-visit-file)
+                   (cl-function (lambda (&key file &allow-other-keys)
+                                  (setq opened (cons 'in-emacs file)))))
+                  ((symbol-function 'agent-shell-markdown--open-externally)
+                   (lambda (file) (setq opened (cons 'external file))))
+                  ((symbol-function 'message)
+                   (lambda (format-string &rest args)
+                     (setq echoed (apply #'format format-string args)))))
+          (pcase-dolist (`(,file ,how)
+                         `((,pdf in-emacs)
+                           (,key external)))
+            (dolist (markdown (list (format "![doc](%s)\n" file)
+                                    (format "%s\n" file)))
+              (setq opened nil echoed nil)
+              (with-temp-buffer
+                (insert markdown)
+                (agent-shell-markdown-replace-markup
+                 :force t :image-cache-directory cache)
+                (let ((image (get-text-property (point-min) 'display)))
+                  (should (eq (car-safe image) 'image))
+                  (should (string-prefix-p (file-name-as-directory cache)
+                                           (plist-get (cdr image) :file)))
+                  (should (= 100 (plist-get (cdr image) :max-width)))
+                  ;; Bounded by a square, whatever the page's shape.
+                  (should (= 100 (plist-get (cdr image) :max-height))))
+                (should (eq 'document (get-text-property
+                                       (point-min)
+                                       'agent-shell-markdown-image-width-ratio)))
+                (should (equal (concat "Open: " file)
+                               (get-text-property (point-min) 'help-echo)))
+                (funcall (seq-first (get-text-property (point-min)
+                                                       'cursor-sensor-functions))
+                         nil nil 'entered)
+                (should (equal (concat "Press RET to open: " file)
+                               echoed))
+                (funcall (lookup-key (get-text-property (point-min) 'keymap)
+                                     (kbd "RET")))
+                (should (equal opened (cons how file)))))))
+      (delete-file pdf)
+      (delete-file key)
+      (delete-directory cache t))))
+
+(ert-deftest agent-shell-markdown-document-path-without-handler-links-test ()
+  "Test a bare path line no handler takes becomes a link to the file.
+Its text stays as it stands, only a missing file staying plain text."
+  (let ((cache (make-temp-file "agent-shell-document-cache" t))
+        (file (make-temp-file "agent-shell-test" nil ".el"))
+        (agent-shell-markdown-document-preview-handlers
+         (agent-shell-markdown-tests--fake-document-handlers)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) t))
+                  ((symbol-function 'display-graphic-p) (lambda (&optional _d) t)))
+          (with-temp-buffer
+            (insert file "\n")
+            (agent-shell-markdown-replace-markup
+             :force t :image-cache-directory cache)
+            (should-not (get-text-property (point-min) 'display))
+            (should (equal (concat file "\n")
+                           (buffer-substring-no-properties
+                            (point-min) (point-max))))
+            (should (equal file (get-text-property
+                                 (point-min) 'agent-shell-markdown-url)))
+            (should (equal (concat "Open: " file)
+                           (get-text-property (point-min) 'help-echo))))
+          (with-temp-buffer
+            (insert file ".missing\n")
+            (agent-shell-markdown-replace-markup
+             :force t :image-cache-directory cache)
+            (should-not (get-text-property (point-min)
+                                           'agent-shell-markdown-url))))
+      (delete-file file)
+      (delete-directory cache t))))
+
+(ert-deftest agent-shell-markdown-document-scales-and-resets-width-test ()
+  "Test document previews follow `agent-shell-markdown-document-max-size'.
+
+Re-renders re-read it live, buffer-wide scaling steps it alongside
+`agent-shell-markdown-image-max-width', and a reset goes back to it,
+bounding height as well as width throughout.  A `{width=...}' in the
+markup still wins, bounding the width alone."
+  (let ((cache (make-temp-file "agent-shell-document-cache" t))
+        (pdf (make-temp-file "agent-shell-test" nil ".pdf"))
+        (agent-shell-markdown--document-preview-failures (make-hash-table :test 'equal))
+        (agent-shell-markdown-document-preview-handlers
+         (agent-shell-markdown-tests--fake-document-handlers))
+        (agent-shell-markdown-image-max-width 400)
+        (agent-shell-markdown-document-max-size 100))
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) t))
+                  ((symbol-function 'display-graphic-p) (lambda (&optional _d) t))
+                  ((symbol-function 'create-image)
+                   (lambda (file &optional _type _data-p &rest props)
+                     (append (list 'image :file file) props)))
+                  ((symbol-function 'image-flush) (lambda (&rest _) nil))
+                  ((symbol-function 'get-buffer-window) (lambda (&rest _) 'window))
+                  ((symbol-function 'window-body-width) (lambda (&rest _) 1000))
+                  ((symbol-function 'message) #'ignore))
+          (with-temp-buffer
+            (insert (format "%s\n\n![sized](%s){width=300}\n" pdf pdf))
+            (agent-shell-markdown-replace-markup
+             :force t :image-cache-directory cache)
+            (let ((width (lambda (position)
+                           (let ((image (get-text-property position 'display)))
+                             ;; A boxed preview's height bound matches its
+                             ;; width's; a markup-sized one has none.
+                             (should (eql (image-property image :max-height)
+                                          (when (agent-shell-markdown--boxed-image-p
+                                                 position)
+                                            (image-property image :max-width))))
+                             (image-property image :max-width))))
+                  (sized (next-single-property-change
+                          (1+ (point-min)) 'display)))
+              (setq sized (next-single-property-change sized 'display))
+              (should (= 100 (funcall width (point-min))))
+              (should (= 100 (image-property (get-text-property (point-min) 'display)
+                                             :max-height)))
+              ;; Markup asking for a width of its own keeps it.
+              (should (= 300 (funcall width sized)))
+              (should-not (agent-shell-markdown--boxed-image-p sized))
+              ;; A changed setting applies on re-render.
+              (let ((agent-shell-markdown-document-max-size 150))
+                (agent-shell-markdown-rerender-images :force t)
+                (should (= 150 (funcall width (point-min)))))
+              (agent-shell-markdown-rerender-images :force t)
+              (should (= 100 (funcall width (point-min))))
+              ;; Scaling the buffer steps the document setting too.
+              (goto-char (point-max))
+              (agent-shell-markdown-image-scale-increase)
+              (should (= 150 (funcall width (point-min))))
+              (should (= 350 (funcall width sized)))
+              ;; Reset goes back to the document setting, not the image one.
+              (goto-char (point-min))
+              (agent-shell-markdown-image-scale-increase)
+              (should (= 200 (funcall width (point-min))))
+              (goto-char (point-max))
+              (agent-shell-markdown-image-scale-reset)
+              (should (= 100 (funcall width (point-min))))
+              (should (= 100 (image-property (get-text-property (point-min) 'display)
+                                             :max-height)))
+              (should (= 300 (funcall width sized)))
+              (should (eq 'document (get-text-property
+                                     (point-min)
+                                     'agent-shell-markdown-image-width-ratio))))))
+      (delete-file pdf)
+      (delete-directory cache t))))
+
+(ert-deftest agent-shell-markdown-document-preview-handlers-render-first-page-test ()
+  "Test each installed default handler taking PDFs renders page 1 only.
+
+The PDF's first page is square and its second four times as wide, so
+the PNG's shape tells which page it shows."
+  (skip-unless (executable-find "gs"))
+  (let* ((directory (make-temp-file "agent-shell-document" t))
+         (pdf (expand-file-name "pages.pdf" directory))
+         (tried 0))
+    (unwind-protect
+        (progn
+          (should (zerop (call-process
+                          "gs" nil nil nil
+                          "-q" "-dSAFER" "-dBATCH" "-dNOPAUSE"
+                          "-sDEVICE=pdfwrite"
+                          (concat "-sOutputFile=" pdf)
+                          "-c" (concat "<< /PageSize [72 72] >> setpagedevice showpage "
+                                       "<< /PageSize [288 72] >> setpagedevice showpage"))))
+          (dolist (handler agent-shell-markdown-document-preview-handlers)
+            (when (and (executable-find (map-elt handler :command))
+                       (or (member "pdf" (map-elt handler :extensions))
+                           (funcall (map-elt handler :supports) pdf)))
+              (let ((png (expand-file-name
+                          (format "%s.png" (map-elt handler :command))
+                          directory)))
+                (setq tried (1+ tried))
+                (should (funcall (map-elt handler :save) pdf png))
+                (let ((size (agent-shell-markdown-tests--png-size png)))
+                  (should (equal (list (map-elt handler :command) (car size))
+                                 (list (map-elt handler :command) (cdr size))))))))
+          ;; Ghostscript at least, which made the PDF.
+          (should (> tried 0)))
+      (delete-directory directory t))))
+
+(ert-deftest agent-shell-markdown--run-document-command-test ()
+  "Test `agent-shell-markdown--run-document-command' reports how COMMAND ran.
+
+Success collects output, while a failing exit or one outliving the
+timeout returns nil, the latter killing the process."
+  (skip-unless (and (executable-find "echo")
+                    (executable-find "false")
+                    (executable-find "sleep")))
+  (with-temp-buffer
+    (should (agent-shell-markdown--run-document-command
+             '("echo" "hello") (current-buffer)))
+    (should (equal "hello\n" (buffer-string))))
+  (should-not (agent-shell-markdown--run-document-command '("false")))
+  (let ((agent-shell-markdown--document-preview-timeout 0.2)
+        (started (float-time)))
+    (should-not (agent-shell-markdown--run-document-command '("sleep" "5")))
+    (should (< (- (float-time) started) 3))
+    (should-not (seq-find (lambda (process)
+                            (and (equal (process-name process)
+                                        "agent-shell-document-preview")
+                                 (process-live-p process)))
+                          (process-list)))))
+
+(ert-deftest agent-shell-markdown--macos-composite-content-p-test ()
+  "Test `agent-shell-markdown--macos-composite-content-p' tells documents apart.
+Spotlight types files by extension, so empty ones do."
+  (skip-unless (executable-find "mdls"))
+  (let ((pdf (make-temp-file "agent-shell-test" nil ".pdf"))
+        (source (make-temp-file "agent-shell-test" nil ".el")))
+    (unwind-protect
+        (progn
+          (should (agent-shell-markdown--macos-composite-content-p pdf))
+          (should-not (agent-shell-markdown--macos-composite-content-p source)))
+      (delete-file pdf)
+      (delete-file source))))
+
 (ert-deftest agent-shell-markdown-remote-image-renders-local-copy-test ()
   "Test remote images display their local copy yet open the remote file.
 
@@ -5362,6 +5721,29 @@ Only when Emacs can display them, otherwise they open externally."
               (should (agent-shell-markdown--open-local-link (concat "file://" image))))
             (should (equal action (cons 'external image)))))
       (delete-file image))))
+
+(ert-deftest agent-shell-markdown--open-local-link-pdf-test ()
+  "Test `agent-shell-markdown--open-local-link' opens PDFs in Emacs.
+As a PDF's first-page preview does, and only where Emacs can display
+images, otherwise PDFs open externally like other binary files."
+  (let ((pdf (make-temp-file "agent-shell-ol-pdf" nil ".pdf"))
+        (action nil))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'binary))
+            (with-temp-file pdf (insert "%PDF-1.4\n\0\0")))
+          (cl-letf (((symbol-function 'agent-shell-markdown--open-externally)
+                     (lambda (f) (setq action (cons 'external f))))
+                    (agent-shell-markdown-open-file-function
+                     (lambda (path) (setq action (cons 'in-emacs path)) nil)))
+            (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t)))
+              (should (agent-shell-markdown--open-local-link (concat "file://" pdf))))
+            (should (equal action (cons 'in-emacs pdf)))
+            (setq action nil)
+            (cl-letf (((symbol-function 'display-images-p) #'ignore))
+              (should (agent-shell-markdown--open-local-link (concat "file://" pdf))))
+            (should (equal action (cons 'external pdf)))))
+      (delete-file pdf))))
 
 (ert-deftest agent-shell-markdown--parse-local-link-lines-test ()
   "Test `agent-shell-markdown--parse-local-link' reads lines and ranges.

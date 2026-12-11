@@ -3884,7 +3884,7 @@ driven by a single helper on both paths."
                        (headers . []))])))))
 
 (ert-deftest agent-shell--system-prompt-test ()
-  "Per-agent `:system-prompt' wins, and nothing is sent without the capability."
+  "Built-in prompt leads, per-agent `:system-prompt' wins, none without capability."
   (let ((agent-shell-system-prompt "Global prompt."))
     ;; The agent config's prompt wins when present.
     (let ((agent-shell--state
@@ -3893,13 +3893,17 @@ driven by a single helper on both paths."
                            :identifier 'test
                            :system-prompt "Per-agent prompt."))))
       (map-put! agent-shell--state :supports-system-prompt t)
-      (should (equal (agent-shell--system-prompt) "Per-agent prompt.")))
+      (should (equal (agent-shell--system-prompt)
+                     (concat agent-shell-builtin-system-prompt
+                             "\n\nPer-agent prompt."))))
     ;; Falls back to the global variable when the config has no override.
     (let ((agent-shell--state
            (agent-shell--make-state
             :agent-config (agent-shell-make-agent-config :identifier 'test))))
       (map-put! agent-shell--state :supports-system-prompt t)
-      (should (equal (agent-shell--system-prompt) "Global prompt."))
+      (should (equal (agent-shell--system-prompt)
+                     (concat agent-shell-builtin-system-prompt
+                             "\n\nGlobal prompt.")))
       ;; Agents not advertising the capability get no prompt.
       (map-put! agent-shell--state :supports-system-prompt nil)
       (should-not (agent-shell--system-prompt))))
@@ -3907,8 +3911,48 @@ driven by a single helper on both paths."
         (agent-shell--state
          (agent-shell--make-state
           :agent-config (agent-shell-make-agent-config :identifier 'test))))
+    ;; The built-in instructions are sent on their own.
     (map-put! agent-shell--state :supports-system-prompt t)
-    (should-not (agent-shell--system-prompt))))
+    (should (equal (agent-shell--system-prompt)
+                   agent-shell-builtin-system-prompt))
+    ;; Unless they are turned off too, leaving nothing to send.
+    (let ((agent-shell-builtin-system-prompt nil))
+      (should-not (agent-shell--system-prompt))))
+  ;; Turning off the built-in instructions keeps the user's prompt.
+  (let ((agent-shell-builtin-system-prompt nil)
+        (agent-shell-system-prompt "Global prompt.")
+        (agent-shell--state
+         (agent-shell--make-state
+          :agent-config (agent-shell-make-agent-config :identifier 'test))))
+    (map-put! agent-shell--state :supports-system-prompt t)
+    (should (equal (agent-shell--system-prompt) "Global prompt."))))
+
+(ert-deftest agent-shell--ignored-system-prompt-warning-test ()
+  "Warn only about user-configured prompts, naming the one ignored."
+  (let ((agent-shell-builtin-system-prompt "Built-in.")
+        (agent-shell-system-prompt nil)
+        (agent-shell--state
+         (agent-shell--make-state
+          :agent-config (agent-shell-make-agent-config
+                         :identifier 'test
+                         :mode-line-name "Test"))))
+    ;; The built-in prompt alone never warns.
+    (should-not (agent-shell--ignored-system-prompt-warning))
+    (let ((agent-shell-system-prompt "Global prompt."))
+      (should (equal (agent-shell--ignored-system-prompt-warning)
+                     "Test does not support system prompts, ignoring `agent-shell-system-prompt'"))
+      ;; Agents supporting system prompts don't warn.
+      (map-put! agent-shell--state :supports-system-prompt t)
+      (should-not (agent-shell--ignored-system-prompt-warning))))
+  (let ((agent-shell-system-prompt "Global prompt.")
+        (agent-shell--state
+         (agent-shell--make-state
+          :agent-config (agent-shell-make-agent-config
+                         :identifier 'test
+                         :mode-line-name "Test"
+                         :system-prompt "Per-agent prompt."))))
+    (should (equal (agent-shell--ignored-system-prompt-warning)
+                   "Test does not support system prompts, ignoring its agent config's :system-prompt"))))
 
 (ert-deftest agent-shell--initiate-new-session-sends-system-prompt-test ()
   "Send the configured system prompt with session/new."
@@ -3931,9 +3975,10 @@ driven by a single helper on both paths."
         (agent-shell--initiate-new-session :shell-buffer (current-buffer)
                                            :on-session-init #'ignore))
       (should (equal (map-nested-elt request '(:params systemPrompt))
-                     '((mode . "append")
+                     `((mode . "append")
                        (content . [((type . "text")
-                                    (text . "Keep answers short."))])))))))
+                                    (text . ,(concat agent-shell-builtin-system-prompt
+                                                     "\n\nKeep answers short.")))])))))))
 
 (ert-deftest agent-shell--completion-bounds-test ()
   "Test `agent-shell--completion-bounds' function."

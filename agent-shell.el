@@ -1337,6 +1337,21 @@ configured to merely preselect (see `agent-shell-preferred-agent-config')."
   (pcase (agent-shell--preferred-config-and-mode)
     (`(,config . nil) config)))
 
+(defvar agent-shell-builtin-system-prompt
+  "Also put paths to files worth opening (images, PDFs, documents,
+files you changed) alone on their own line, absolute or ~/, with no
+backticks, bullets or punctuation. The client renders them as
+previews or links."
+  "Instructions agent-shell appends to the agent's system prompt.
+
+Asks the agent to put file paths on their own line, so agent-shell can
+render them as previews or links.  Sent ahead of
+`agent-shell-system-prompt' to agents advertising the `systemPrompt'
+session capability.  It adds to every session's token usage, so set it
+to nil to leave it out:
+
+  (setq agent-shell-builtin-system-prompt nil)")
+
 (defcustom agent-shell-system-prompt nil
   "Instructions appended to the agent's default system prompt.
 
@@ -1345,6 +1360,7 @@ advertising the `systemPrompt' session capability.  For example:
 
   (setq agent-shell-system-prompt \"Keep answers short.\")
 
+Added after `agent-shell-builtin-system-prompt'.
 An agent config's `:system-prompt' takes precedence over this value."
   :type '(choice (const :tag "None" nil)
                  string)
@@ -8001,11 +8017,8 @@ Must provide ON-INITIATED (lambda ())."
                                (and (listp acp-session-capabilities)
                                     (assq 'systemPrompt acp-session-capabilities)
                                     t)))
-                   (when (and (not (map-elt agent-shell--state :supports-system-prompt))
-                              (or (map-nested-elt agent-shell--state '(:agent-config :system-prompt))
-                                  agent-shell-system-prompt))
-                     (message "%s does not support system prompts, ignoring the configured one"
-                              (map-nested-elt agent-shell--state '(:agent-config :mode-line-name))))
+                   (when-let* ((warning (agent-shell--ignored-system-prompt-warning)))
+                     (message "%s" warning))
                    ;; Save prompt capabilities from agent, converting to internal symbols
                    (when-let* ((prompt-capabilities
                                 (map-nested-elt acp-response '(agentCapabilities promptCapabilities))))
@@ -9639,12 +9652,40 @@ The agent config's `:mcp-servers' take precedence over the global
 (defun agent-shell--system-prompt ()
   "Return the system prompt string to send with session requests, or nil.
 
-The agent config's `:system-prompt' takes precedence over the global
-`agent-shell-system-prompt'.  Return nil if the agent does not
-advertise the `systemPrompt' session capability."
-  (when (map-elt agent-shell--state :supports-system-prompt)
-    (or (map-nested-elt agent-shell--state '(:agent-config :system-prompt))
-        agent-shell-system-prompt)))
+That is `agent-shell-builtin-system-prompt', followed by the agent
+config's `:system-prompt' or else the global `agent-shell-system-prompt'.
+Return nil if the agent does not advertise the `systemPrompt' session
+capability, or if all of these are nil.
+
+For example, with the built-in prompt \"A\" and
+`agent-shell-system-prompt' \"B\", this returns \"A\\n\\nB\"."
+  (when-let* (((map-elt agent-shell--state :supports-system-prompt))
+              (prompts (seq-remove #'null
+                                   (list agent-shell-builtin-system-prompt
+                                         (or (map-nested-elt agent-shell--state '(:agent-config :system-prompt))
+                                             agent-shell-system-prompt)))))
+    (string-join prompts "\n\n")))
+
+(defun agent-shell--ignored-system-prompt-warning ()
+  "Return a warning naming the user's system prompt the agent ignores, or nil.
+
+Only prompts the user configured count, not
+`agent-shell-builtin-system-prompt'.  Return nil if the agent
+advertises the `systemPrompt' session capability or no prompt is
+configured.
+
+For example, for an agent named \"Gemini\" lacking the capability, with
+`agent-shell-system-prompt' set, this returns \"Gemini does not support
+system prompts, ignoring `agent-shell-system-prompt'\"."
+  (when-let* (((not (map-elt agent-shell--state :supports-system-prompt)))
+              (ignored (cond
+                        ((map-nested-elt agent-shell--state '(:agent-config :system-prompt))
+                         "its agent config's :system-prompt")
+                        (agent-shell-system-prompt
+                         "`agent-shell-system-prompt'"))))
+    (format "%s does not support system prompts, ignoring %s"
+            (map-nested-elt agent-shell--state '(:agent-config :mode-line-name))
+            ignored)))
 
 (cl-defun agent-shell--filter-notice (&key text)
   "Return notice TEXT as `agent-shell-notice-filter-function' displays it.
