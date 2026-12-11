@@ -1808,6 +1808,31 @@ When NO-DISPLAY is non-nil, don't display the shell buffer."
                           :config config
                           :no-display no-display))
 
+;;;###autoload
+(cl-defun agent-shell-quick-prompt (&key prompt)
+  "Start a new shell with the preferred agent and submit PROMPT to it.
+
+PROMPT is read from the minibuffer and goes straight to the shell
+buffer, bypassing the viewport.  The shell starts in the project root,
+or `default-directory' outside a project.
+
+Errors unless `agent-shell-preferred-agent-config' is set."
+  (interactive
+   (progn
+     (unless (agent-shell--resolve-preferred-config)
+       (user-error "Set `agent-shell-preferred-agent-config' first"))
+     (list :prompt (read-string "Quick prompt: "))))
+  (when (string-empty-p (string-trim (or prompt "")))
+    (user-error "Nothing to send"))
+  (agent-shell--insert-to-shell-buffer
+   :text prompt
+   :submit t
+   :no-focus t
+   :shell-buffer (agent-shell--new-shell
+                  :location (agent-shell--new-shell-cwd)
+                  :config (or (agent-shell--resolve-preferred-config)
+                              (user-error "Set `agent-shell-preferred-agent-config' first")))))
+
 (cl-defun agent-shell--new-shell (&key location config no-display)
   "Start a new agent shell at LOCATION.
 
