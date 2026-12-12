@@ -5643,20 +5643,71 @@ instead."
 (ert-deftest agent-shell--outgoing-request-decorator-reaches-client ()
   "Test that :outgoing-request-decorator from state reaches the ACP client."
   (with-temp-buffer
-    (let* ((my-decorator (lambda (request) request))
-           (agent-shell--state (agent-shell--make-state
-                                :agent-config nil
-                                :buffer (current-buffer)
-                                :client-maker (lambda (_buffer)
-                                                (agent-shell--make-acp-client
-                                                 :command "cat"
-                                                 :context-buffer (current-buffer)))
-                                :outgoing-request-decorator my-decorator)))
+    (let ((agent-shell--state (agent-shell--make-state
+                               :agent-config nil
+                               :buffer (current-buffer)
+                               :client-maker (lambda (_buffer)
+                                               (agent-shell--make-acp-client
+                                                :command "cat"
+                                                :context-buffer (current-buffer)))
+                               :outgoing-request-decorator (lambda (acp-request)
+                                                             (cons '(:decorated . t) acp-request)))))
       ;; setq-local needed for buffer-local-value in agent-shell--make-acp-client
       (setq-local agent-shell--state agent-shell--state)
       (let ((client (funcall (map-elt agent-shell--state :client-maker)
                              (current-buffer))))
-        (should (eq (map-elt client :outgoing-request-decorator) my-decorator))))))
+        (should (equal (funcall (map-elt client :outgoing-request-decorator)
+                                '((:method . "initialize")))
+                       '((:decorated . t) (:method . "initialize"))))))))
+
+(ert-deftest agent-shell--decorate-outgoing-request-test ()
+  "Test hook decorators run in order, then the shell's decorator last.
+A decorator returning nil or erroring leaves the request unchanged."
+  (with-temp-buffer
+    (let ((calls nil)
+          (agent-shell-outgoing-request-decorator-functions nil))
+      (setq-local agent-shell--state
+                  (agent-shell--make-state
+                   :agent-config nil
+                   :buffer (current-buffer)
+                   :outgoing-request-decorator
+                   (lambda (acp-request)
+                     (push 'single calls)
+                     (should (map-elt acp-request :first))
+                     (cons '(:single . t) acp-request))))
+      (add-hook 'agent-shell-outgoing-request-decorator-functions
+                (lambda (args)
+                  (push 'first calls)
+                  (should (eq (map-elt args :state) agent-shell--state))
+                  (cons '(:first . t) (map-elt args :acp-request))))
+      (add-hook 'agent-shell-outgoing-request-decorator-functions
+                (lambda (_args)
+                  (push 'nil-returning calls)
+                  nil)
+                90)
+      ;; Buffer-local, with t running the global ones too.
+      (add-hook 'agent-shell-outgoing-request-decorator-functions
+                (lambda (_args)
+                  (push 'erroring calls)
+                  (error "Broken decorator"))
+                95 t)
+      (let ((inhibit-message t))
+        (should (equal (agent-shell--decorate-outgoing-request
+                        :shell-buffer (current-buffer)
+                        :acp-request '((:method . "initialize")))
+                       '((:single . t) (:first . t) (:method . "initialize")))))
+      (should (equal (reverse calls) '(first nil-returning erroring single))))))
+
+(ert-deftest agent-shell--decorate-outgoing-request-dead-buffer-test ()
+  "Test a killed shell buffer leaves the request undecorated."
+  (let ((buffer (generate-new-buffer " *dead-shell*"))
+        (agent-shell-outgoing-request-decorator-functions
+         (list (lambda (_args) '((:method . "decorated"))))))
+    (kill-buffer buffer)
+    (should (equal (agent-shell--decorate-outgoing-request
+                    :shell-buffer buffer
+                    :acp-request '((:method . "initialize")))
+                   '((:method . "initialize"))))))
 
 (ert-deftest agent-shell--outgoing-request-decorator-modifies-request ()
   "Test that :outgoing-request-decorator modifies the sent request."
@@ -8725,6 +8776,81 @@ A handled notification skips core but still records activity."
                        (if handled
                            '(adapter handler)
                          '(adapter handler core))))))))
+
+(ert-deftest agent-shell--subscribe-to-client-events-incoming-notification-functions-test ()
+  "Test claiming hooks run after the adapter, before the provider handler.
+A claim skips the provider handler and core but still records activity."
+  (dolist (claimed '(nil t))
+    (with-temp-buffer
+      (let* ((calls nil)
+             (hook-state nil)
+             (agent-shell-incoming-notification-functions
+              (list (lambda (args)
+                      (setq hook-state (map-elt args :state))
+                      (should (map-nested-elt args '(:acp-notification adapted)))
+                      (push 'hook calls)
+                      claimed)))
+             (state (agent-shell--make-state
+                     :buffer (current-buffer)
+                     :agent-config
+                     (agent-shell-make-agent-config
+                      :identifier 'test
+                      :notification-adapter
+                      (lambda (&rest args)
+                        (push 'adapter calls)
+                        (cons '(adapted . t) (plist-get args :acp-notification)))
+                      :notification-handler
+                      (lambda (_args)
+                        (push 'handler calls)
+                        nil)))))
+        (map-put! state :client (acp-make-client
+                                :command "unused"
+                                :context-buffer (current-buffer)))
+        (cl-letf (((symbol-function 'agent-shell--on-notification)
+                   (lambda (&rest _args)
+                     (push 'core calls))))
+          (agent-shell--subscribe-to-client-events :state state)
+          (dolist (handler (map-nested-elt state '(:client :notification-handlers)))
+            (funcall handler '((method . "_example/status")))))
+        (should (eq hook-state state))
+        ;; Core is stubbed, so only a claimed notification records activity.
+        (should (eq (and (map-elt state :last-activity-time) t) claimed))
+        (should (equal (reverse calls)
+                       (if claimed
+                           '(adapter hook)
+                         '(adapter hook handler core))))))))
+
+(ert-deftest agent-shell--subscribe-to-client-events-incoming-request-functions-test ()
+  "Test claiming hooks run before core, and a claim skips core."
+  (dolist (claimed '(nil t))
+    (with-temp-buffer
+      (let* ((calls nil)
+             (hook-args nil)
+             (agent-shell-incoming-request-functions
+              (list (lambda (args)
+                      (setq hook-args args)
+                      (push 'hook calls)
+                      claimed)))
+             (state (agent-shell--make-state
+                     :buffer (current-buffer)
+                     :agent-config (agent-shell-make-agent-config
+                                    :identifier 'test))))
+        (map-put! state :client (acp-make-client
+                                :command "unused"
+                                :context-buffer (current-buffer)))
+        (cl-letf (((symbol-function 'agent-shell--on-request)
+                   (lambda (&rest _args)
+                     (push 'core calls))))
+          (agent-shell--subscribe-to-client-events :state state)
+          (dolist (handler (map-nested-elt state '(:client :request-handlers)))
+            (funcall handler '((method . "_example/ask") (id . 1)))))
+        (should (eq (map-elt hook-args :state) state))
+        (should (equal (map-elt hook-args :acp-request)
+                       '((method . "_example/ask") (id . 1))))
+        (should (equal (reverse calls)
+                       (if claimed
+                           '(hook)
+                         '(hook core))))))))
 
 (ert-deftest agent-shell--buffer-name-prefix-test ()
   "Test `agent-shell--buffer-name-prefix' across formats."

@@ -217,6 +217,85 @@ once the agent moves on (see `agent-shell--sync-activity-group-fold')."
 Runs after the buffer-local state has been set up, so it is safe to
 call `agent-shell-subscribe-to' from here.")
 
+(defvar agent-shell-incoming-notification-functions nil
+  "Abnormal hook to claim incoming ACP notifications.
+
+Each function is called with an alist containing:
+
+  :state            - The shell's state.
+  :acp-notification - The notification, after the agent config's
+                      `:notification-adapter' (if any) has run.
+
+A function returning non-nil claims the notification: no further
+functions run, and neither the agent config's `:notification-handler'
+nor the built-in handling sees it.  Return nil for anything not fully
+handled.
+
+For example, to handle a custom notification:
+
+  (add-hook \\='agent-shell-incoming-notification-functions
+            (lambda (args)
+              (when (equal (map-nested-elt args \\='(:acp-notification method))
+                           \"_example/status\")
+                (message \"%s\" (map-nested-elt
+                                args \\='(:acp-notification params text)))
+                t)))
+
+Runs for every notification, the main session's included, so a claim
+replaces all of its built-in rendering.")
+
+(defvar agent-shell-incoming-request-functions nil
+  "Abnormal hook to claim incoming ACP requests.
+
+Each function is called with an alist containing:
+
+  :state       - The shell's state.
+  :acp-request - The request.
+
+A function returning non-nil claims the request: no further functions
+run, and the built-in handling (permission dialogs included) doesn't
+see it.  The claiming function must then respond to the request, or
+the agent waits on it indefinitely.  Return nil for anything not
+fully handled.
+
+For example, to answer a custom request:
+
+  (add-hook \\='agent-shell-incoming-request-functions
+            (lambda (args)
+              (when (equal (map-nested-elt args \\='(:acp-request method))
+                           \"_example/ask\")
+                (acp-send-response
+                 :client (map-nested-elt args \\='(:state :client))
+                 :response `((:request-id . ,(map-nested-elt
+                                              args \\='(:acp-request id)))
+                             (:result . ((answer . \"yes\")))))
+                t)))")
+
+(defvar agent-shell-outgoing-request-decorator-functions nil
+  "Abnormal hook to decorate outgoing ACP requests before they are sent.
+
+Each function is called with an alist containing:
+
+  :state       - The shell's state.
+  :acp-request - The request alist (with :method, :params, etc.), as
+                 decorated by the functions before it.
+
+Each returns the (possibly modified) request, passed on to the next.
+Returning nil leaves the request unchanged.  A function that signals
+an error is reported and skipped.
+
+For example, to advertise a client capability:
+
+  (add-hook \\='agent-shell-outgoing-request-decorator-functions
+            (lambda (args)
+              (when (equal (map-nested-elt args \\='(:acp-request :method))
+                           \"initialize\")
+                ...)
+              (map-elt args :acp-request)))
+
+Runs for every outgoing request, before
+`agent-shell-outgoing-request-decorator', which gets the last word.")
+
 (defvar agent-shell-permission-responder-function nil
   "When non-nil, a function called before showing the permission prompt.
 
@@ -556,8 +635,64 @@ passed through to `acp-make-client'."
                      :environment-variables environment-variables
                      :context-buffer context-buffer
                      :outgoing-request-decorator (when context-buffer
-                                                   (map-elt (buffer-local-value 'agent-shell--state context-buffer)
-                                                            :outgoing-request-decorator)))))
+                                                   (lambda (acp-request)
+                                                     (agent-shell--decorate-outgoing-request
+                                                      :shell-buffer context-buffer
+                                                      :acp-request acp-request))))))
+
+(cl-defun agent-shell--decorate-outgoing-request (&key shell-buffer acp-request)
+  "Return ACP-REQUEST as decorated for SHELL-BUFFER.
+
+Runs `agent-shell-outgoing-request-decorator-functions' (including
+SHELL-BUFFER's local ones), then the shell's own decorator (see
+`agent-shell-outgoing-request-decorator') last.  A decorator returning
+nil or signalling an error leaves the request as it was.  For example,
+with a hook function adding a `subagents' client capability:
+
+  ((:method . \"initialize\")
+   (:params (clientCapabilities (fs (readTextFile . t)))))
+  => ((:method . \"initialize\")
+      (:params (clientCapabilities (fs (readTextFile . t)) (subagents))))"
+  (if (buffer-live-p shell-buffer)
+      (with-current-buffer shell-buffer
+        (let ((decorated-acp-request acp-request))
+          (run-hook-wrapped 'agent-shell-outgoing-request-decorator-functions
+                            (lambda (decorator)
+                              (setq decorated-acp-request (agent-shell--apply-request-decorator
+                                                           :decorator decorator
+                                                           :args `((:state . ,agent-shell--state)
+                                                                   (:acp-request . ,decorated-acp-request))))
+                              ;; Keep going, so every decorator runs.
+                              nil))
+          (if-let* ((decorator (map-elt agent-shell--state :outgoing-request-decorator)))
+              (agent-shell--apply-request-decorator
+               :decorator (lambda (args)
+                            (funcall decorator (map-elt args :acp-request)))
+               :args `((:state . ,agent-shell--state)
+                       (:acp-request . ,decorated-acp-request)))
+            decorated-acp-request)))
+    acp-request))
+
+(cl-defun agent-shell--apply-request-decorator (&key decorator args)
+  "Return the request DECORATOR makes of the :acp-request in ARGS.
+
+ARGS is an alist with :state and :acp-request, which DECORATOR is
+called with.  When DECORATOR returns nil or signals an error, the
+:acp-request in ARGS is returned unchanged.  For example, with ARGS'
+:acp-request being ((:method . \"initialize\")):
+
+  DECORATOR returning ((:method . \"initialize\") (:id . 1))
+  => ((:method . \"initialize\") (:id . 1))
+
+  DECORATOR returning nil, or signalling an error
+  => ((:method . \"initialize\"))"
+  (condition-case err
+      (or (funcall decorator args)
+          (map-elt args :acp-request))
+    (error
+     (message "agent-shell: request decorator for %s errored: %S"
+              (map-nested-elt args '(:acp-request :method)) err)
+     (map-elt args :acp-request))))
 
 (defcustom agent-shell-text-file-capabilities t
   "Whether agents are initialized with read/write text file capabilities.
@@ -1283,12 +1418,13 @@ injecting agent-specific metadata (e.g. system prompt extensions) into
 requests.
 
 The function receives the full request alist (with :method, :params, etc.)
-and should return the decorated request.  Returning nil is treated as an
-error and the original request is sent unchanged.
+and should return the decorated request.  Returning nil leaves the
+request unchanged.
 
-This is passed through to `acp-make-client' as :outgoing-request-decorator.
-The keyword argument to `agent-shell-start' takes precedence over this
-variable when both are set."
+This runs after `agent-shell-outgoing-request-decorator-functions', so
+it gets the last word over decorators packages add there.  The keyword
+argument to `agent-shell-start' takes precedence over this variable
+when both are set."
   :type '(choice (const :tag "None" nil)
                  function)
   :group 'agent-shell)
@@ -9766,14 +9902,17 @@ the text:
   (acp-subscribe-to-notifications
    :client (map-elt state :client)
    :on-notification (lambda (acp-notification)
-                      (let ((adapted-notification
-                             (agent-shell--adapt-notification
-                              :state state
-                              :acp-notification acp-notification)))
-                        (if-let* ((handler (map-nested-elt state '(:agent-config :notification-handler)))
-                                  ((functionp handler))
-                                  ((funcall handler `((:state . ,state)
-                                                      (:acp-notification . ,adapted-notification)))))
+                      (let* ((adapted-notification
+                              (agent-shell--adapt-notification
+                               :state state
+                               :acp-notification acp-notification))
+                             (args `((:state . ,state)
+                                     (:acp-notification . ,adapted-notification))))
+                        (if (or (run-hook-with-args-until-success
+                                 'agent-shell-incoming-notification-functions args)
+                                (when-let* ((handler (map-nested-elt state '(:agent-config :notification-handler)))
+                                            ((functionp handler)))
+                                  (funcall handler args)))
                             (map-put! state :last-activity-time (current-time))
                           (agent-shell--on-notification
                            :state state
@@ -9781,7 +9920,11 @@ the text:
   (acp-subscribe-to-requests
    :client (map-elt state :client)
    :on-request (lambda (acp-request)
-                 (agent-shell--on-request :state state :acp-request acp-request))))
+                 (unless (run-hook-with-args-until-success
+                          'agent-shell-incoming-request-functions
+                          `((:state . ,state)
+                            (:acp-request . ,acp-request)))
+                   (agent-shell--on-request :state state :acp-request acp-request)))))
 
 (defun agent-shell--parse-file-mentions (prompt)
   "Parse @ file mentions from PROMPT string.
