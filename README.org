@@ -832,16 +832,16 @@ By default, =agent-shell= includes configurations for all supported agents (Clau
 
 *** Handling provider notifications
 
-Provider implementations can set =:notification-handler= in =agent-shell-make-agent-config= to handle custom ACP notifications. The callback runs after =:notification-adapter= and receives an event alist containing =:state= and the adapted =:acp-notification=. Return non-nil when handled, or nil to continue with core notification handling.
+Provider implementations can set =:notification-handler= in =agent-shell-make-agent-config= to handle custom ACP notifications. The callback runs after =:notification-adapter= and receives an alist containing =:state= and the adapted =:acp-notification=. Return non-nil when handled, or nil to continue with core notification handling.
 
 #+begin_src emacs-lisp
   (agent-shell-make-agent-config
    :identifier 'example
    :notification-handler
-   (lambda (event)
-     (when (equal (map-nested-elt event '(:acp-notification method))
+   (lambda (args)
+     (when (equal (map-nested-elt args '(:acp-notification method))
                   "_example/status")
-       (message "%s" (map-nested-elt event '(:acp-notification params text)))
+       (message "%s" (map-nested-elt args '(:acp-notification params text)))
        t)))
 #+end_src
 

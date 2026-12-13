@@ -8754,9 +8754,9 @@ A handled notification skips core but still records activity."
                         (push 'adapter calls)
                         (cons '(adapted . t) (plist-get args :acp-notification)))
                       :notification-handler
-                      (lambda (event)
-                        (setq handler-state (map-elt event :state))
-                        (should (map-nested-elt event '(:acp-notification adapted)))
+                      (lambda (args)
+                        (setq handler-state (map-elt args :state))
+                        (should (map-nested-elt args '(:acp-notification adapted)))
                         (push 'handler calls)
                         handled)))))
         (map-put! state :client (acp-make-client

@@ -268,16 +268,16 @@ shell carries over."
   (remove-hook 'minibuffer-exit-hook
                #'agent-shell-completion--cleanup-minibuffer t))
 
-(defun agent-shell-completion--setup-queued-prompt (event)
-  "Enable completion in the minibuffer reading EVENT\\='s queued prompt.
+(defun agent-shell-completion--setup-queued-prompt (args)
+  "Enable completion while reading a queued prompt for the shell in ARGS.
 
 Runs from `agent-shell-prompt-queue-setup-minibuffer-functions', so the
 queue need not know completion exists.
 
-EVENT is an alist as that hook documents, for example:
+ARGS is an alist as that hook documents, for example:
 
   \\='((:shell-buffer . #<buffer Claude Agent @ agent-shell>))"
-  (when-let* ((shell-buffer (map-elt event :shell-buffer)))
+  (when-let* ((shell-buffer (map-elt args :shell-buffer)))
     (agent-shell-completion--setup-minibuffer shell-buffer)))
 
 (define-minor-mode agent-shell-completion-mode

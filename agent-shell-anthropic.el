@@ -161,12 +161,12 @@ Example usage to set a custom Anthropic API base URL:
                                (function :tag "Value function"))))
   :group 'agent-shell)
 
-(defun agent-shell-anthropic--notification-handler (event)
-  "Return non-nil when EVENT's notification needs no handling.
+(defun agent-shell-anthropic--notification-handler (args)
+  "Return non-nil when the notification in ARGS needs no handling.
 
 `_auth/status_update' is Claude's extension predating ACP's
 `auth/status_update', which the agent sends alongside it."
-  (equal (map-nested-elt event '(:acp-notification method))
+  (equal (map-nested-elt args '(:acp-notification method))
          "_auth/status_update"))
 
 (defun agent-shell-anthropic-make-claude-code-config ()

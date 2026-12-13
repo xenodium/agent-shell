@@ -146,7 +146,7 @@ is where output begins rather than where typing begins."
       (kill-buffer shell))))
 
 (ert-deftest agent-shell-completion-setup-queued-prompt-test ()
-  "The queued-prompt hook enables completion for the event's shell.
+  "The queued-prompt hook enables completion for the hook's shell.
 Reached through `agent-shell-prompt-queue-setup-minibuffer-functions', so
 the queue does not have to know completion exists."
   (let ((shell (generate-new-buffer " *agent-shell-completion-test*")))
