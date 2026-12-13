@@ -493,6 +493,34 @@ queue steers a prompt into a turn that is sitting on a question."
     (should (string-match-p "Apple" (substring-no-properties (car bodies))))
     (should-not (map-elt state :active-requests))))
 
+(ert-deftest agent-shell-elicitation-decline-button-interrupts-test ()
+  "Pressing Decline sends the decline, then interrupts the turn.
+
+As rejecting a permission does, so the agent stops rather than carrying
+on without knowing why."
+  (agent-shell-elicitation-tests--with-shell (state sent bodies)
+    (agent-shell--on-request
+     :state state
+     :acp-request (agent-shell-elicitation-tests--request
+                   :id 5 :schema '((type . "object")
+                                   (properties . ((note . ((type . "string"))))))))
+    (insert (car bodies))
+    (goto-char (point-min))
+    (goto-char (prop-match-beginning
+                (text-property-search-forward
+                 'agent-shell-elicitation-control 'decline
+                 (lambda (wanted control)
+                   (eq (map-elt control :action) wanted)))))
+    (let (interrupted)
+      (cl-letf (((symbol-function 'agent-shell-interrupt)
+                 (lambda (&rest args)
+                   ;; The decline must already be on its way.
+                   (should (equal (map-nested-elt (seq-first sent) '(:result action))
+                                  "decline"))
+                   (setq interrupted args))))
+        (agent-shell-elicitation-act))
+      (should (equal interrupted '(t))))))
+
 (ert-deftest agent-shell-elicitation-decline-sends-decline-test ()
   "Declining answers the request without any content."
   (agent-shell-elicitation-tests--with-shell (state sent bodies)

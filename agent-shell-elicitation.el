@@ -1638,7 +1638,11 @@ closure so it stays rebindable (see issue #759)."
           ('submit (agent-shell-elicitation--submit :state state :id id))
           ('decline
            (agent-shell-elicitation--respond :state state :id id :action 'decline)
-           (message "Declined")))))
+           (message "Declined")
+           ;; Like rejecting a permission, declining also interrupts:
+           ;; left to carry on, the agent does not know why it was
+           ;; declined, so stop and let the user course-correct.
+           (agent-shell-interrupt t)))))
     (with-current-buffer acted-in
       (agent-shell-elicitation--goto-control control))))
 
