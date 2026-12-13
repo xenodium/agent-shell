@@ -1455,6 +1455,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-command-code-start-agent                    | Start an interactive Command Code agent shell.                                 |
 |                                                       | agent-shell-completion-mode                             | Toggle popping completion as @ or / are typed.                                 |
 |                                                       | agent-shell-copy-as-markdown                            | Copy the region between BEG and END to the kill ring as markdown.              |
+| <copy> or C-<insertchar> or C-<insert> or M-w         | agent-shell-copy-dwim                                   | Copy the region, or the rendered markdown element at point.                    |
 |                                                       | agent-shell-copy-last-output                            | Copy the last agent output to the kill ring.                                   |
 |                                                       | agent-shell-copy-link-url-at-point                      | Copy the rendered Markdown link URL at POS (or point) to the kill ring.        |
 |                                                       | agent-shell-copy-session-id                             | Copy the current session ID to the kill ring.                                  |
@@ -1469,7 +1470,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-droid-start-agent                           | Start an interactive Factory Droid agent shell.                                |
 |                                                       | agent-shell-elicitation-act                             | Act on the elicitation control at point.                                       |
 |                                                       | agent-shell-elicitation-interrupt                       | Interrupt the shell backing the form at point.                                 |
-|                                                       | agent-shell-elicitation-jump-to-latest-form             | Jump to the top of the latest elicitation form.                                |
+|                                                       | agent-shell-elicitation-jump-to-latest-form             | Jump to the first control of the latest elicitation form.                      |
 |                                                       | agent-shell-elicitation-next-field                      | Jump to the next elicitation form control.                                     |
 |                                                       | agent-shell-elicitation-previous-field                  | Jump to the previous elicitation form control.                                 |
 |                                                       | agent-shell-fork                                        | Fork the current session into a new shell.                                     |
@@ -1492,6 +1493,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-list-edit-indent-line                       | Indent the current list item.                                                  |
 |                                                       | agent-shell-list-edit-mode                              | Minor mode for editing markdown-style lists.                                   |
 |                                                       | agent-shell-markdown-copy-blockquote-at-point           | Copy the markdown quoted by the blockquote at POS (or point) to the kill ring. |
+|                                                       | agent-shell-markdown-copy-table-cell-at-point           | Copy the text of the table cell at POS (or point) to the kill ring.            |
 |                                                       | agent-shell-markdown-image-scale-decrease               | Narrow the image at point, or every image in the buffer, by one step.          |
 |                                                       | agent-shell-markdown-image-scale-increase               | Widen the image at point, or every image in the buffer, by one step.           |
 |                                                       | agent-shell-markdown-image-scale-reset                  | Drop sizes set by scaling, restoring the ones the images rendered at.          |

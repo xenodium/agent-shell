@@ -1079,6 +1079,55 @@ A form with nothing to answer lands on its buttons."
                            :action)
                   'submit)))))
 
+(ert-deftest agent-shell-elicitation-answering-moves-to-the-next-prompt-test ()
+  "Answering a form moves point to the form still waiting, else the end.
+
+Settled forms carry no start mark, so they are never jumped back to."
+  (agent-shell-elicitation-tests--with-shell (state sent bodies)
+    (dolist (id '(5 6))
+      (agent-shell--on-request
+       :state state
+       :acp-request (agent-shell-elicitation-tests--request
+                     :id id :message "Which approach should I take?"
+                     :schema '((type . "object")
+                               (properties . ((approach . ((type . "string")
+                                                           (enum . ["Refactor first" "Add first"])))))))))
+    ;; Stand in for the rendering: form 5 waiting, followed by input.
+    (insert "earlier transcript content\n\n" (cadr bodies) "\n\nprompt> ")
+    (goto-char (point-max))
+    (agent-shell-elicitation--respond :state state :id 6 :action 'accept)
+    (should (equal (buffer-substring-no-properties
+                    (1- (point)) (line-end-position))
+                   "(*) Refactor first"))
+    (agent-shell-elicitation--respond :state state :id 5 :action 'accept)
+    ;; Form 5 re-rendered as answered: on screen, yet no longer a target.
+    (erase-buffer)
+    (insert "earlier transcript content\n\n" (car bodies) "\n\nprompt> ")
+    (goto-char (point-min))
+    (agent-shell--jump-to-latest-pending-prompt)
+    (should (eobp))))
+
+(ert-deftest agent-shell-elicitation-latest-pending-prompt-wins-test ()
+  "Between a pending permission and a pending form, the later one wins."
+  (agent-shell-elicitation-tests--with-shell (state sent bodies)
+    (agent-shell--on-request
+     :state state
+     :acp-request (agent-shell-elicitation-tests--request
+                   :id 5 :message "Which approach should I take?"
+                   :schema '((type . "object")
+                             (properties . ((approach . ((type . "string")
+                                                         (enum . ["Refactor first" "Add first"]))))))))
+    (let ((permission (propertize "[ Allow ]" 'agent-shell-permission-button t)))
+      (insert (car bodies) "\n\n" permission "\n")
+      (agent-shell--jump-to-latest-pending-prompt)
+      (should (looking-at-p (regexp-quote "[ Allow ]")))
+      (erase-buffer)
+      (insert permission "\n\n" (car bodies) "\n")
+      (agent-shell--jump-to-latest-pending-prompt)
+      (should (equal (buffer-substring-no-properties
+                      (1- (point)) (line-end-position))
+                     "(*) Refactor first")))))
+
 (ert-deftest agent-shell-elicitation-goto-control-survives-rerender-test ()
   "Point returns to the control just acted on after the body is replaced.
 

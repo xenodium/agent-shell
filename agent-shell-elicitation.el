@@ -72,6 +72,7 @@
 (declare-function agent-shell--start-idle-timer "agent-shell")
 (declare-function agent-shell--active-requests-p "agent-shell")
 (declare-function agent-shell--delete-fragment "agent-shell")
+(declare-function agent-shell--jump-to-latest-pending-prompt-in-all-buffers "agent-shell")
 (declare-function agent-shell--emit-event "agent-shell")
 (declare-function agent-shell--state "agent-shell")
 (declare-function agent-shell--update-fragment "agent-shell")
@@ -1202,7 +1203,9 @@ For example:
   "Return TEXT with its first character marked as a form's start.
 
 `agent-shell-elicitation-jump-to-latest-form' looks for this mark to
-find the latest form, then lands on its first control from there.
+find the latest form, then lands on its first control from there.  Only
+pending forms carry it, so a settled form left on screen is never a
+jump target.
 
 Marked here rather than found by searching the rendered text, so it
 cannot drift out of step with the layout."
@@ -1252,7 +1255,9 @@ For example:
 
 ╰─"
             (agent-shell-elicitation--add-wrap-prefixes
-             (string-join (cons (agent-shell-elicitation--mark-form-start (car body))
+             (string-join (cons (if (eq (map-elt elicitation :status) 'pending)
+                                    (agent-shell-elicitation--mark-form-start (car body))
+                                  (car body))
                                 (cdr body))
                           "\n\n")))))
 
@@ -1414,6 +1419,7 @@ cannot respond to one request twice."
                                  (equal (map-elt request :id) id)))
                           (map-elt state :active-requests)))
     (agent-shell-elicitation--settle :state state :id id)
+    (agent-shell--jump-to-latest-pending-prompt-in-all-buffers :state state)
     ;; Both of these read buffer-local state (the transcript path, the
     ;; event subscriptions), and answering can be driven from the
     ;; viewport buffer, so resolve them against the shell.
@@ -1689,6 +1695,21 @@ there, where `agent-shell-mode-map' is shadowed by the form's keymap."
     (goto-char found)
     found))
 
+(defun agent-shell-elicitation--latest-form-position ()
+  "Return the position of the latest pending form's first control.
+
+A form with nothing to answer yields its start.  Returns nil when no
+form is pending.  Point is left untouched."
+  (save-mark-and-excursion
+    (goto-char (point-max))
+    (when-let* ((match (text-property-search-backward
+                        'agent-shell-elicitation-form-start t t)))
+      (goto-char (prop-match-beginning match))
+      (if-let* ((control (text-property-search-forward
+                          'agent-shell-elicitation-navigable t t)))
+          (prop-match-beginning control)
+        (prop-match-beginning match)))))
+
 (defun agent-shell-elicitation-jump-to-latest-form ()
   "Jump to the first control of the latest elicitation form.
 
@@ -1704,15 +1725,7 @@ window.
 Returns non-nil if a form was found, nil otherwise."
   (declare (modes agent-shell-mode))
   (interactive)
-  (when-let* ((found (save-mark-and-excursion
-                       (goto-char (point-max))
-                       (when-let* ((match (text-property-search-backward
-                                           'agent-shell-elicitation-form-start t t)))
-                         (goto-char (prop-match-beginning match))
-                         (if-let* ((control (text-property-search-forward
-                                             'agent-shell-elicitation-navigable t t)))
-                             (prop-match-beginning control)
-                           (prop-match-beginning match))))))
+  (when-let* ((found (agent-shell-elicitation--latest-form-position)))
     (deactivate-mark)
     (goto-char found)
     (dolist (window (get-buffer-window-list (current-buffer) nil t))

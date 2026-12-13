@@ -11349,16 +11349,7 @@ MESSAGE-TEXT: Optional message to display after sending the response."
                  (cons :cancelled cancelled)))
     (when message-text
       (message "%s" message-text))
-    ;; Jump to any remaining permission buttons, or go to end of buffer.
-    (or (agent-shell-jump-to-latest-permission-button-row)
-        (goto-char (point-max)))
-    (when-let* (((map-elt state :buffer))
-                (viewport-buffer (agent-shell-viewport--buffer
-                                  :shell-buffer (map-elt state :buffer)
-                                  :existing-only t)))
-      (with-current-buffer viewport-buffer
-        (or (agent-shell-jump-to-latest-permission-button-row)
-            (goto-char (point-max)))))))
+    (agent-shell--jump-to-latest-pending-prompt-in-all-buffers :state state)))
 
 (cl-defun agent-shell--resolve-permission-choice-to-action (&key choice actions)
   "Resolve `agent-shell-diff' CHOICE to permission action from ACTIONS.
@@ -11598,6 +11589,59 @@ Returns non-nil if a permission button was found, nil otherwise."
       (dolist (window (get-buffer-window-list (current-buffer) nil t))
         (set-window-point window target)))
     t))
+
+(defun agent-shell--jump-to-latest-pending-prompt ()
+  "Jump to the latest pending permission or elicitation form, else the end.
+
+Whichever of the two sits later in the buffer wins, so answering one
+prompt moves on to the next one waiting, whatever its kind.  With
+nothing left waiting, point lands at `point-max'.
+
+For example, with a permission waiting above a pending form, point
+lands inside the form's \"(*)\":
+
+   [ Allow (y) ] [ Reject (n) ]
+
+   ╭─
+
+       Which approach should I take?
+
+            (*) Refactor first
+            ( ) Add first
+
+        Submit   Decline
+
+   ╰─
+
+Swap them around and point lands on the \"y\" of \"Allow (y)\".
+
+Like the jumps it defers to, syncs point into every window showing the
+buffer, across frames."
+  (let ((permission (save-mark-and-excursion
+                      (goto-char (point-max))
+                      (agent-shell-previous-permission-button)))
+        (form (agent-shell-elicitation--latest-form-position)))
+    (cond
+     ((and permission (or (not form) (> permission form)))
+      (agent-shell-jump-to-latest-permission-button-row))
+     (form
+      (agent-shell-elicitation-jump-to-latest-form))
+     (t
+      (goto-char (point-max))
+      (dolist (window (get-buffer-window-list (current-buffer) nil t))
+        (set-window-point window (point-max)))))))
+
+(cl-defun agent-shell--jump-to-latest-pending-prompt-in-all-buffers (&key state)
+  "Jump to the latest pending prompt in STATE's shell buffer and viewport.
+
+See `agent-shell--jump-to-latest-pending-prompt'."
+  (with-current-buffer (map-elt state :buffer)
+    (agent-shell--jump-to-latest-pending-prompt))
+  (when-let* ((viewport-buffer (agent-shell-viewport--buffer
+                               :shell-buffer (map-elt state :buffer)
+                               :existing-only t)))
+    (with-current-buffer viewport-buffer
+      (agent-shell--jump-to-latest-pending-prompt))))
 
 (defun agent-shell-next-permission-button ()
   "Jump to the next button."
