@@ -1944,6 +1944,40 @@ When NO-DISPLAY is non-nil, don't display the shell buffer."
                           :config config
                           :no-display no-display))
 
+;; Inherit yank's `delete-selection' property so
+;; `delete-selection-mode' replaces the active region on paste.
+(put 'agent-shell-quick-prompt-yank 'delete-selection 'yank)
+(defun agent-shell-quick-prompt-yank (&optional arg)
+  "Yank text or a clipboard image into `agent-shell-quick-prompt' input.
+
+If the clipboard contains an image, save it to the screenshots
+directory of the shell about to start and append it as file context
+after a blank line, as `agent-shell-yank-dwim' does in the shell.
+Point stays where it is.  For example:
+
+  |
+
+  @.agent-shell/screenshots/clipboard-20261214-101512.png
+
+Otherwise, invoke `yank' with ARG as usual."
+  (interactive "*P")
+  (if-let* (((window-system))
+            (image-path (agent-shell--save-clipboard-image
+                         :destination-dir (agent-shell--dot-subdir "screenshots")
+                         :no-error t)))
+      (save-excursion
+        (goto-char (point-max))
+        (insert "\n\n"
+                (agent-shell--get-files-context
+                 :files (list image-path)
+                 :agent-cwd (agent-shell--new-shell-cwd))))
+    (yank arg)))
+
+(defvar-keymap agent-shell-quick-prompt-map
+  :doc "Keymap for reading `agent-shell-quick-prompt' input."
+  :parent minibuffer-local-map
+  "<remap> <yank>" #'agent-shell-quick-prompt-yank)
+
 ;;;###autoload
 (cl-defun agent-shell-quick-prompt (&key prompt)
   "Start a new shell with the preferred agent and submit PROMPT to it.
@@ -1952,12 +1986,32 @@ PROMPT is read from the minibuffer and goes straight to the shell
 buffer, bypassing the viewport.  The shell starts in the project root,
 or `default-directory' outside a project.
 
+An active region is copied into the minibuffer, formatted as with
+`agent-shell-send-region'.  For example, with lines 10 to 12 of foo.el
+selected, the minibuffer starts with point on an empty line, followed
+by a blank line and the region:
+
+  |
+
+  foo.el:10-12
+
+  <numbered lines 10 to 12>
+
+Yanking a clipboard image attaches it, as in the shell (see
+`agent-shell-quick-prompt-yank').
+
 Errors unless `agent-shell-preferred-agent-config' is set."
   (interactive
    (progn
      (unless (agent-shell--resolve-preferred-config)
        (user-error "Set `agent-shell-preferred-agent-config' first"))
-     (list :prompt (read-string "Quick prompt: "))))
+     (list :prompt (read-from-minibuffer
+                    "Quick prompt: "
+                    (when-let* ((region (agent-shell--get-region-context
+                                         :deactivate t :no-error t
+                                         :agent-cwd (agent-shell--new-shell-cwd))))
+                      (cons (concat "\n\n" region) 1))
+                    agent-shell-quick-prompt-map))))
   (when (string-empty-p (string-trim (or prompt "")))
     (user-error "Nothing to send"))
   (agent-shell--insert-to-shell-buffer
