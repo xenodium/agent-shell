@@ -12594,6 +12594,7 @@ at or after point, which puts diagnostics from other lines at point."
                (lambda () "/project/"))
               ((symbol-function 'read-from-minibuffer)
                (lambda (_prompt &optional initial keymap &rest _)
+                 (should minibuffer-allow-text-properties)
                  (setq initial-input initial)
                  (setq read-keymap keymap)
                  (concat "explain this" (car initial))))

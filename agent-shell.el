@@ -2005,13 +2005,15 @@ Errors unless `agent-shell-preferred-agent-config' is set."
    (progn
      (unless (agent-shell--resolve-preferred-config)
        (user-error "Set `agent-shell-preferred-agent-config' first"))
-     (list :prompt (read-from-minibuffer
-                    "Quick prompt: "
-                    (when-let* ((region (agent-shell--get-region-context
-                                         :deactivate t :no-error t
-                                         :agent-cwd (agent-shell--new-shell-cwd))))
-                      (cons (concat "\n\n" region) 1))
-                    agent-shell-quick-prompt-map))))
+     ;; Keep image previews and file links for the shell.
+     (let ((minibuffer-allow-text-properties t))
+       (list :prompt (read-from-minibuffer
+                      "Quick prompt: "
+                      (when-let* ((region (agent-shell--get-region-context
+                                           :deactivate t :no-error t
+                                           :agent-cwd (agent-shell--new-shell-cwd))))
+                        (cons (concat "\n\n" region) 1))
+                      agent-shell-quick-prompt-map)))))
   (when (string-empty-p (string-trim (or prompt "")))
     (user-error "Nothing to send"))
   (agent-shell--insert-to-shell-buffer
