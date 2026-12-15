@@ -3794,9 +3794,9 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
   ;; `agent-shell-markdown-table', which is what lets a face-remapping
   ;; setup pin a whole table by naming that one face.  It comes last in
   ;; the header and zebra inherit lists, so their own styling still
-  ;; wins, but first in the border's, so a font a theme sets on
-  ;; `font-lock-comment-face' can't size borders apart from the cells
-  ;; (issue #868).
+  ;; wins, but first in the border's, so a font set on the face
+  ;; supplying the border colour can't size borders apart from the
+  ;; cells (issue #868).
   (dolist (face '(agent-shell-markdown-table-header
                   agent-shell-markdown-table-zebra))
     (should (equal (seq-drop (face-attribute face :inherit) 1)

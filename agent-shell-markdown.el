@@ -184,14 +184,18 @@ a whole table, which is what face-remapping setups such as
   :group 'agent-shell-markdown)
 
 (defface agent-shell-markdown-table-border
-  '((t :inherit (agent-shell-markdown-table font-lock-comment-face)))
+  '((t :inherit (agent-shell-markdown-table shadow)))
   "Face for table borders (pipes and dashes).
 Inherits `agent-shell-markdown-table' first, so a font pinned through
-it wins over one a theme sets on `font-lock-comment-face', which
-supplies the colour.  Otherwise, with `agent-shell-markdown-table'
-remapped to `fixed-pitch', borders would render in the comment font
-while cells render in the fixed-pitch one, and a separator row of
-`─' would overshoot the columns below it."
+it wins over one set on `shadow', which supplies the colour.
+Otherwise, with `agent-shell-markdown-table' remapped to `fixed-pitch',
+borders would render in another font than cells, and a separator row
+of `─' would miss the columns below it.
+
+Takes its colour from `shadow' rather than `font-lock-comment-face', as
+configs often set a font on the latter (`set-face-attribute' with
+:font), which pins an absolute height.  Borders would then not scale
+with `text-scale-adjust' while cells do, leaving separator rows short."
   :group 'agent-shell-markdown)
 
 (defface agent-shell-markdown-table-zebra
