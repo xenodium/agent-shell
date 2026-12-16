@@ -77,7 +77,11 @@ Rebind with `define-key' rather than `setq': already rendered text
 holds on to this keymap object.")
 
 (defun agent-shell-ui--echo-action-hint (verb &optional command keymap)
-  "Echo how to run an action described by VERB.
+  "Echo how to run an action described by VERB, without logging it.
+
+The hint echoes again whenever point lands on its chrome, so it stays
+out of *Messages*, like `agent-shell--echo', which this file can't use
+without requiring `agent-shell'.
 
 Searches KEYMAP for whichever key runs COMMAND, skipping mouse bindings
 so the hint names something the user can press.  COMMAND defaults to
@@ -92,7 +96,8 @@ default bindings, or \"Press TAB to toggle\" once that map binds TAB."
                      (where-is-internal
                       (or command #'agent-shell-ui-toggle-fragment)
                       (list (or keymap agent-shell-ui-fragment-map))))))
-    (message "Press %s to %s" (key-description (seq-first keys)) verb)))
+    (let ((message-log-max nil))
+      (message "Press %s to %s" (key-description (seq-first keys)) verb))))
 
 (defun agent-shell-ui--fragment-help-echo (qualified-id)
   "Return the `help-echo' value for a fragment tagged QUALIFIED-ID.

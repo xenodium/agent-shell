@@ -5745,7 +5745,7 @@ so LABEL is used verbatim (see the BOXED argument of
                   (list 'cursor-sensor-functions
                         (list (lambda (_window _old-pos action)
                                 (when (eq action 'entered)
-                                  (message "Press RET to %s" hint)))))))))
+                                  (agent-shell--echo "Press RET to %s" hint)))))))))
 
 (defun agent-shell--buffer-name-prefix (agent-name)
   "Return the prefix a buffer name for AGENT-NAME places before the project.
@@ -11540,8 +11540,8 @@ CHAR and OPTION are used for cursor sensor messages."
                            (list (lambda (_window _old-pos sensor-action)
                                    (when (eq sensor-action 'entered)
                                      (if char
-                                         (message "Press RET or %s to %s" char option)
-                                       (message "Press RET to %s" option)))))
+                                         (agent-shell--echo "Press RET or %s to %s" char option)
+                                       (agent-shell--echo "Press RET to %s" option)))))
                            button)))
     button))
 

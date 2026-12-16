@@ -1933,7 +1933,7 @@ For example, entering a quote echoes \"Press RET to copy quote\"."
                      :action #'agent-shell-markdown-copy-blockquote-at-point
                      :keymap agent-shell-markdown--blockquote-map
                      :verb "copy quote")))
-    (message "%s" hint)))
+    (agent-shell-markdown--echo-hint hint)))
 
 (cl-defun agent-shell-markdown--tag-blockquote (&key start end)
   "Mark [START, END) as part of a rendered blockquote.
@@ -5661,7 +5661,7 @@ nil (its key is unbound there) leaves the echo area alone."
   (list (lambda (_window _old-pos sensor-action)
           (when (eq sensor-action 'entered)
             (when-let* ((text (funcall hint)))
-              (message "%s" text))))))
+              (agent-shell-markdown--echo-hint text))))))
 
 (cl-defun agent-shell-markdown--image-hint (&key action keymap file)
   "Return the hint text for an image ACTION opens via KEYMAP.
