@@ -2593,7 +2593,12 @@ glyph."
 
 (defun agent-shell-markdown--list-prefix-width (start content-start)
   "Return the pixel width before CONTENT-START in a rendered list item.
-START is the beginning of the list line, including any nesting indent."
+START is the beginning of the list line, including any nesting indent.
+
+For example, for the rendered line \"• Item\" with CONTENT-START at
+\"Item\", returns the width of `agent-shell-markdown-list-line-prefix'
+followed by \"• \", which is 60 with the default 4-space prefix and a
+10-pixel monospace font."
   (let ((indent (concat agent-shell-markdown-list-line-prefix
                         (buffer-substring start content-start)))
         (remapping face-remapping-alist)
@@ -2641,7 +2646,6 @@ reconstructing to `- [x] Done'."
          ;; The marker rewrite shifts everything after it; a marker keeps
          ;; the line's end (and its trailing newline) locatable.
          (end (copy-marker line-end))
-         (gap-start marker-end)
          ;; End of the line's content: LINE-END drops its trailing newline
          ;; when present, but a list item on the last line of a narrowed
          ;; body (see `--style-lists') runs to the narrow with its newline
@@ -2671,22 +2675,28 @@ reconstructing to `- [x] Done'."
       (agent-shell-markdown--replace-list-marker
        marker-start marker-end
        (agent-shell-markdown--list-bullet (/ indent-width 2)))))
-    (unless ordered
-      (setq gap-start (point)))
-    (save-excursion
-      (goto-char gap-start)
-      (skip-chars-forward " \t" content-end)
-      (when (and checkbox (not (equal checkbox " ")))
-        (add-face-text-property (point) content-end
-                                'agent-shell-markdown-list-done))
-      (let ((width (agent-shell-markdown--list-prefix-width line-start (point))))
-        ;; Font lock may change the marker or gap face after rendering.
-        (put-text-property gap-start (point) 'display `(space :align-to (,width)))
-        (add-text-properties
-         line-start end
-         (list 'line-prefix agent-shell-markdown-list-line-prefix
-               ;; A prefix string uses the default face, even on a wrapped link.
-               'wrap-prefix (propertize " " 'display `(space :width (,width)))))))
+    ;; The glyph replacement leaves point after the glyph.
+    (let ((gap-start (if ordered marker-end (point))))
+      (save-excursion
+        (goto-char gap-start)
+        (skip-chars-forward " \t" content-end)
+        (when (and checkbox (not (equal checkbox " ")))
+          (add-face-text-property (point) content-end
+                                  'agent-shell-markdown-list-done))
+        ;; In units of the buffer's font width, which unlike pixels
+        ;; follow `text-scale-adjust'.
+        (let ((width (/ (float (agent-shell-markdown--list-prefix-width
+                                line-start (point)))
+                        (default-font-width))))
+          ;; Font lock may change the marker or gap face after rendering.
+          (put-text-property gap-start (point)
+                             'display `(space :align-to (,width . width)))
+          (add-text-properties
+           line-start end
+           (list 'line-prefix agent-shell-markdown-list-line-prefix
+                 ;; A prefix string uses the default face, even on a wrapped link.
+                 'wrap-prefix (propertize " " 'display
+                                          `(space :width (,width . width))))))))
     (when source
       (put-text-property line-start (marker-position content-end)
                          'agent-shell-markdown-source source))

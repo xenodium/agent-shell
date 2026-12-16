@@ -2738,22 +2738,26 @@ Outro"))))
 
 (ert-deftest agent-shell-markdown-list-wrap-prefix-follows-marker-and-depth ()
   (with-temp-buffer
-    (let ((source "- Bullet\n123. Number\n  - Nested\n  123) Nested number\n")
+    (let ((source "- Bullet
+123. Number
+  - Nested
+  123) Nested number
+")
           (agent-shell-markdown-list-bullets '("A")))
       (insert source)
       (agent-shell-markdown-replace-markup)
       (let ((prefixes
              (save-excursion
                (goto-char (point-min))
-               (mapcar (lambda (_)
-                         (prog1 (get-text-property (point) 'wrap-prefix)
-                           (forward-line 1)))
-                       '(bullet number nested-bullet nested-number)))))
-        (pcase-let ((`((space :width (,bullet)) (space :width (,number))
-                      (space :width (,nested-bullet))
-                      (space :width (,nested-number)))
-                     (mapcar (lambda (prefix) (get-text-property 0 'display prefix))
-                             prefixes)))
+               (seq-map (lambda (_)
+                          (prog1 (get-text-property (point) 'wrap-prefix)
+                            (forward-line 1)))
+                        '(bullet number nested-bullet nested-number)))))
+        (pcase-let ((`((space :width (,bullet . width)) (space :width (,number . width))
+                      (space :width (,nested-bullet . width))
+                      (space :width (,nested-number . width)))
+                     (seq-map (lambda (prefix) (get-text-property 0 'display prefix))
+                              prefixes)))
           (should (< bullet number))
           (should (< bullet nested-bullet))
           (should (< number nested-number)))
