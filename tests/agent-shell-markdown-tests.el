@@ -4254,6 +4254,62 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
         (end-of-line)
         (should-not (agent-shell-markdown-table-cell-at-point (1- (point))))))))
 
+(ert-deftest agent-shell-markdown-table-cell-ranges-span-cell-area ()
+  ;; A cell spans its text and padding between its pipes, on every line
+  ;; of a wrapped row, and borders are no cell at all.
+  (let ((agent-shell-markdown-table-max-width-fraction 1.0))
+    (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+               (lambda (&optional _window) 30)))
+      (with-temp-buffer
+        (insert "| A | B |
+|---|---|
+| **short** | this is a much longer description |
+")
+        (agent-shell-markdown-replace-markup)
+        (let ((cell-lines (lambda (position)
+                            (seq-map (lambda (range)
+                                       (buffer-substring-no-properties
+                                        (car range) (cdr range)))
+                                     (agent-shell-markdown--table-cell-ranges
+                                      position)))))
+          (goto-char (point-min))
+          (search-forward "short")
+          (should (equal (funcall cell-lines (1- (point)))
+                         '(" short " "       ")))
+          (search-forward "description")
+          (should (equal (seq-map #'string-trim
+                                  (funcall cell-lines (1- (point))))
+                         '("this is a much" "longer description")))
+          (end-of-line)
+          (should-not (funcall cell-lines (1- (point)))))))))
+
+(ert-deftest agent-shell-markdown-highlight-table-cell-at-point-follows-point ()
+  ;; Moving into a cell highlights it, and leaving the table clears it.
+  (with-temp-buffer
+    (insert "| A | B |
+|---|---|
+| 1 | 2 |
+
+after
+")
+    (agent-shell-markdown-replace-markup)
+    (goto-char (point-min))
+    (search-forward "1")
+    (agent-shell-markdown--highlight-table-cell-at-point)
+    (should (equal (seq-map (lambda (overlay)
+                              (list (overlay-get overlay 'face)
+                                    (buffer-substring-no-properties
+                                     (overlay-start overlay)
+                                     (overlay-end overlay))))
+                            agent-shell-markdown--active-table-cell-overlays)
+                   '((agent-shell-markdown-table-active-cell " 1 "))))
+    (search-forward "after")
+    (agent-shell-markdown--highlight-table-cell-at-point)
+    (should-not agent-shell-markdown--active-table-cell-overlays)
+    (should-not (seq-filter (lambda (overlay)
+                              (overlay-get overlay 'face))
+                            (overlays-in (point-min) (point-max))))))
+
 (ert-deftest agent-shell-markdown-table-previous-cell-walks-cells-in-reverse ()
   (with-temp-buffer
     (insert "| A | B |

@@ -203,6 +203,14 @@ with `text-scale-adjust' while cells do, leaving separator rows short."
   "Face for alternating (zebra) data rows in tables."
   :group 'agent-shell-markdown)
 
+(defface agent-shell-markdown-table-active-cell
+  '((t :inherit highlight))
+  "Face for the table cell at point.
+Layered over the cell's own faces by an overlay, from pipe to pipe on
+every line of its row.  Colours only: a bolder weight or another font
+would change the cell's width and misalign the table's right edge."
+  :group 'agent-shell-markdown)
+
 (defface agent-shell-markdown-source-block
   '((t :inherit org-block :foreground unspecified :extend t))
   "Background face applied to rendered fenced source-block bodies.
@@ -5240,6 +5248,101 @@ Signals a `user-error' when point is not in a rendered table cell."
         (kill-new text)
         (message "Table cell copied"))
     (user-error "No table cell at point")))
+
+(defvar-local agent-shell-markdown--active-table-cell-overlays nil
+  "Overlays highlighting the table cell at point.
+Kept by `agent-shell-markdown--highlight-table-cell-at-point'.")
+
+(defun agent-shell-markdown--highlight-table-cell-at-point ()
+  "Highlight the table cell at point, if any.
+
+Highlights a cell styled as `agent-shell-markdown-table-active-cell'."
+  (let ((ranges (agent-shell-markdown--table-cell-ranges (point)))
+        (overlays agent-shell-markdown--active-table-cell-overlays))
+    (unless (and (equal ranges
+                        (seq-map (lambda (overlay)
+                                   (cons (overlay-start overlay)
+                                         (overlay-end overlay)))
+                                 overlays))
+                 (seq-every-p (lambda (overlay)
+                                (eq (overlay-get overlay 'window)
+                                    (selected-window)))
+                              overlays))
+      (seq-do #'delete-overlay overlays)
+      (setq agent-shell-markdown--active-table-cell-overlays
+            (seq-map (lambda (range)
+                       (let ((overlay (make-overlay (car range) (cdr range))))
+                         (overlay-put overlay 'face
+                                      'agent-shell-markdown-table-active-cell)
+                         (overlay-put overlay 'window (selected-window))
+                         (overlay-put overlay 'evaporate t)
+                         overlay))
+                     ranges)))))
+
+(defun agent-shell-markdown--table-cell-ranges (position)
+  "Return the (START . END) ranges of the table cell at POSITION.
+Nil when POSITION isn't in a rendered table cell.
+
+That's one range per line of the cell's row, a wrapped row having
+several, each spanning the cell's text and padding between its pipes.
+
+For example, with POSITION in the wrapped `this is a much' cell of:
+
+  │ A     │ B              │
+  ├───────┼────────────────┤
+  │ short │ this is a much │
+  │       │ longer text    │
+
+returns the ranges of ` this is a much ' and ` longer text    '."
+  (when (get-text-property position 'agent-shell-markdown-table-cell)
+    (save-excursion
+      (goto-char position)
+      (let ((column (seq-count (lambda (border)
+                                 (< border position))
+                               (agent-shell-markdown--table-line-borders)))
+            (ranges nil))
+        ;; Up to the row's first line, the one carrying its cell starts.
+        (while (and (not (text-property-any
+                          (line-beginning-position) (line-end-position)
+                          'agent-shell-markdown-table-cell-start t))
+                    (zerop (forward-line -1))))
+        (while (progn
+                 (let ((borders (agent-shell-markdown--table-line-borders)))
+                   (push (cons (1+ (seq-elt borders (1- column)))
+                               (seq-elt borders column))
+                         ranges))
+                 (and (zerop (forward-line 1))
+                      (agent-shell-markdown--table-continuation-line-p))))
+        (nreverse ranges)))))
+
+(defun agent-shell-markdown--table-line-borders ()
+  "Return the positions of the current line's characters outside a cell.
+Those are a data row's pipes, in order.  Nil on a line without cells.
+
+For example, on the line `│ 1 │ 2 │' starting at position 10, returns
+\(10 14 18), and on the separator row `├───┼───┤' returns nil."
+  (when (text-property-not-all (line-beginning-position) (line-end-position)
+                               'agent-shell-markdown-table-cell nil)
+    (seq-remove (lambda (pos)
+                  (get-text-property pos 'agent-shell-markdown-table-cell))
+                (number-sequence (line-beginning-position)
+                                 (1- (line-end-position))))))
+
+(defun agent-shell-markdown--table-continuation-line-p ()
+  "Return non-nil if the current line continues a wrapped table row.
+That's a line with cells but no cell starts, which only a row's first
+line carries.
+
+For example, in the wrapped row:
+
+  │ short │ this is a much │
+  │       │ longer text    │
+
+returns nil on the first line and non-nil on the second."
+  (and (text-property-not-all (line-beginning-position) (line-end-position)
+                              'agent-shell-markdown-table-cell nil)
+       (not (text-property-any (line-beginning-position) (line-end-position)
+                               'agent-shell-markdown-table-cell-start t))))
 
 (defun agent-shell-markdown-table--move-cell (direction)
   "Move point to the next or previous cell in the table at point.
