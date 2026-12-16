@@ -2530,6 +2530,22 @@ glyph."
     (when carried
       (add-text-properties start (point) carried))))
 
+(defun agent-shell-markdown--list-prefix-width (start content-start)
+  "Return the pixel width before CONTENT-START in a rendered list item.
+START is the beginning of the list line, including any nesting indent."
+  (let ((indent (concat agent-shell-markdown-list-line-prefix
+                        (buffer-substring start content-start)))
+        (remapping face-remapping-alist)
+        (tabs tab-width))
+    (agent-shell-with-work-buffer
+      (setq-local face-remapping-alist remapping)
+      (setq-local tab-width tabs)
+      (insert indent)
+      (remove-text-properties
+       (point-min) (point-max)
+       '(line-prefix nil wrap-prefix nil invisible nil))
+      (car (buffer-text-pixel-size nil nil t)))))
+
 (cl-defun agent-shell-markdown--render-list-line
     (&key line-start line-end indent-width marker-start marker-end
           content-start)
@@ -2539,8 +2555,8 @@ The marker is replaced with its glyph as real buffer text (so a
 plain copy yields the rendered bullet / checkbox, like the other
 renderers); the original markdown is stashed on
 `agent-shell-markdown-source' for `agent-shell-copy-as-markdown'.
-An ordered `N.' keeps its number.  A display-only `line-prefix'
-adds the base indent, and the line is tagged
+An ordered `N.' keeps its number.  Display prefixes add the base
+indent and align wrapped lines under the item text.  The line is tagged
 `agent-shell-markdown-list-rendered' so `--pad-rendered-blocks'
 frames it.  A checked task item's text gets
 `agent-shell-markdown-list-done'.
@@ -2564,6 +2580,7 @@ reconstructing to `- [x] Done'."
          ;; The marker rewrite shifts everything after it; a marker keeps
          ;; the line's end (and its trailing newline) locatable.
          (end (copy-marker line-end))
+         (gap-start marker-end)
          ;; End of the line's content: LINE-END drops its trailing newline
          ;; when present, but a list item on the last line of a narrowed
          ;; body (see `--style-lists') runs to the narrow with its newline
@@ -2588,19 +2605,27 @@ reconstructing to `- [x] Done'."
                      agent-shell-markdown-list-checkbox-checked)))
         ;; Replace the whole `- [ ]' run (marker, gap, box) with one glyph.
         (agent-shell-markdown--replace-list-marker
-         marker-start (+ content-start 3) glyph)
-        (unless (equal checkbox " ")
-          (save-excursion
-            (goto-char (+ marker-start (length glyph)))
-            (skip-chars-forward " \t" (marker-position content-end))
-            (add-face-text-property (point) (marker-position content-end)
-                                    'agent-shell-markdown-list-done)))))
+         marker-start (+ content-start 3) glyph)))
      (t
       (agent-shell-markdown--replace-list-marker
        marker-start marker-end
        (agent-shell-markdown--list-bullet (/ indent-width 2)))))
-    (put-text-property line-start (marker-position end)
-                       'line-prefix agent-shell-markdown-list-line-prefix)
+    (unless ordered
+      (setq gap-start (point)))
+    (save-excursion
+      (goto-char gap-start)
+      (skip-chars-forward " \t" content-end)
+      (when (and checkbox (not (equal checkbox " ")))
+        (add-face-text-property (point) content-end
+                                'agent-shell-markdown-list-done))
+      (let ((width (agent-shell-markdown--list-prefix-width line-start (point))))
+        ;; Font lock may change the marker or gap face after rendering.
+        (put-text-property gap-start (point) 'display `(space :align-to (,width)))
+        (add-text-properties
+         line-start end
+         (list 'line-prefix agent-shell-markdown-list-line-prefix
+               ;; A prefix string uses the default face, even on a wrapped link.
+               'wrap-prefix (propertize " " 'display `(space :width (,width)))))))
     (when source
       (put-text-property line-start (marker-position content-end)
                          'agent-shell-markdown-source source))

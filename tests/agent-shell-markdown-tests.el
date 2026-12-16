@@ -2734,6 +2734,43 @@ Outro"))))
     (should (equal (get-text-property (point-min) 'line-prefix)
                    agent-shell-markdown-list-line-prefix))))
 
+(ert-deftest agent-shell-markdown-list-wrap-prefix-follows-marker-and-depth ()
+  (with-temp-buffer
+    (let ((source "- Bullet\n123. Number\n  - Nested\n  123) Nested number\n")
+          (agent-shell-markdown-list-bullets '("A")))
+      (insert source)
+      (agent-shell-markdown-replace-markup)
+      (let ((prefixes
+             (save-excursion
+               (goto-char (point-min))
+               (mapcar (lambda (_)
+                         (prog1 (get-text-property (point) 'wrap-prefix)
+                           (forward-line 1)))
+                       '(bullet number nested-bullet nested-number)))))
+        (pcase-let ((`((space :width (,bullet)) (space :width (,number))
+                      (space :width (,nested-bullet))
+                      (space :width (,nested-number)))
+                     (mapcar (lambda (prefix) (get-text-property 0 'display prefix))
+                             prefixes)))
+          (should (< bullet number))
+          (should (< bullet nested-bullet))
+          (should (< number nested-number)))
+        (agent-shell-markdown-replace-markup :complete t)
+        (goto-char (point-min))
+        (dolist (prefix prefixes)
+          (should (equal prefix " "))
+          (should (equal (text-properties-at 0 prefix)
+                         (list 'display (get-text-property 0 'display prefix))))
+          (should (equal (get-text-property (point) 'wrap-prefix) prefix))
+          (save-excursion
+            (skip-chars-forward " ")
+            (skip-chars-forward "^ \n")
+            (should (equal (get-text-property (point) 'display)
+                           `(space :align-to ,(plist-get (cdr (get-text-property 0 'display prefix)) :width)))))
+          (forward-line 1))
+        (should (equal (agent-shell-markdown-reconstruct (point-min) (point-max))
+                       source))))))
+
 (ert-deftest agent-shell-markdown-list-framed-when-flush-against-prose ()
   ;; A list flush against prose gains a blank line on each side.  The
   ;; buffer text shows the rendered glyphs (base indent is display-only).
