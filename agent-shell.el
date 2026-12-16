@@ -6009,7 +6009,7 @@ variable (see makunbound)"))
       (agent-shell-completion--setup)
       (add-hook 'post-self-insert-hook #'agent-shell--continue-list-item nil t)
       (add-hook 'post-command-hook
-                #'agent-shell-markdown--highlight-table-cell-at-point nil t)
+                #'agent-shell-markdown--handle-point-in-table nil t)
       (agent-shell--enable-dnd)
       (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
       (agent-shell--setup-modeline)

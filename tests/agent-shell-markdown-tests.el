@@ -3263,9 +3263,9 @@ after" nil)))))
 
 (ert-deftest agent-shell-markdown-table-leaves-cell-link-keys-alone ()
   ;; Cells hold whatever the inline passes rendered, links included.  A
-  ;; table claims no keys and echoes no hint of its own (item navigation
-  ;; walks its cells like any other item), so a link sitting in a cell
-  ;; keeps both: RET opens it, and entering it says so.
+  ;; table's own keys go only where a cell binds none, and it carries no
+  ;; hint sensor, so a link sitting in a cell keeps both: RET opens it,
+  ;; and entering it says so.
   (let ((rendered (agent-shell-markdown-convert "| A | [docs](https://example.com) |
 |---|---|
 | 1 | 2 |"))
@@ -4254,6 +4254,51 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
         (end-of-line)
         (should-not (agent-shell-markdown-table-cell-at-point (1- (point))))))))
 
+(ert-deftest agent-shell-markdown-table-ret-copies-cell ()
+  ;; RET on a cell copies it, and borders bind no keys of their own.
+  (with-temp-buffer
+    (insert "| A | B |
+|---|---|
+| 1 | two |
+")
+    (agent-shell-markdown-replace-markup)
+    (let ((kill-ring nil))
+      (goto-char (point-min))
+      (should-not (get-text-property (point) 'keymap))
+      (search-forward "two")
+      (should (eq (get-text-property (point) 'pointer) 'hand))
+      (call-interactively (lookup-key (get-text-property (point) 'keymap)
+                                      (kbd "RET")))
+      (should (equal (current-kill 0) "two")))))
+
+(ert-deftest agent-shell-markdown-handle-point-in-table-echoes-per-cell ()
+  ;; Landing on each cell echoes the copy key, unlogged, while staying
+  ;; in a cell or landing on a link in one echoes nothing of the table's.
+  (with-temp-buffer
+    (insert "| A | B |
+|---|---|
+| 1 | [docs](https://example.com) |
+")
+    (agent-shell-markdown-replace-markup)
+    (let ((echoed nil))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (push (list (apply #'format format-string args)
+                               message-log-max)
+                         echoed))))
+        (goto-char (point-min))
+        (search-forward "A")
+        (agent-shell-markdown--handle-point-in-table)
+        (forward-char)
+        (agent-shell-markdown--handle-point-in-table)
+        (search-forward "B")
+        (agent-shell-markdown--handle-point-in-table)
+        (search-forward "doc")
+        (agent-shell-markdown--handle-point-in-table))
+      (should (equal (nreverse echoed)
+                     '(("Press RET to copy cell" nil)
+                       ("Press RET to copy cell" nil)))))))
+
 (ert-deftest agent-shell-markdown-table-cell-ranges-span-cell-area ()
   ;; A cell spans its text and padding between its pipes, on every line
   ;; of a wrapped row, and borders are no cell at all.
@@ -4471,8 +4516,8 @@ link's `keymap' can sit there, so carrying it would spread that one
 link's map over every cell (see
 `agent-shell-markdown--carry-properties').
 
-Plain cell text keeps no keymap of its own, leaving the buffer's own
-keys to navigate it."
+Plain cell text takes the table's own keymap, copying the cell rather
+than opening a link."
   (with-temp-buffer
     (insert "| Bag | Link |\n|---|---|\n| Wool | [wool.com](https://wool.com/x) |\n")
     (agent-shell-markdown-replace-markup)
@@ -4486,7 +4531,8 @@ keys to navigate it."
                           (kbd "RET"))))
     (goto-char (point-min))
     (should (search-forward "Wool" nil t))
-    (should-not (get-text-property (match-beginning 0) 'keymap))))
+    (should (eq (get-text-property (match-beginning 0) 'keymap)
+                agent-shell-markdown--table-cell-map))))
 
 (ert-deftest agent-shell-markdown-convert-table-in-fenced-block-untouched ()
   ;; A table inside a fenced block stays untouched (source-block body

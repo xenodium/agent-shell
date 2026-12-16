@@ -11530,8 +11530,8 @@ After [link](https://after.com/x)
     (agent-shell-previous-item)
     (should (looking-at-p "Quoted"))))
 
-(ert-deftest agent-shell-table-cells-claim-no-keys-of-their-own ()
-  "A rendered table leaves the buffer's keys alone.
+(ert-deftest agent-shell-table-cells-leave-tab-to-item-navigation ()
+  "A rendered table's cells bind RET to copy, leaving TAB alone.
 
 Cell navigation used to come from a keymap text property, which took
 precedence over `agent-shell-mode-map' and so kept TAB from ever
@@ -11544,7 +11544,8 @@ reaching item navigation."
     (use-local-map agent-shell-mode-map)
     (should (search-forward "A"))
     (goto-char (match-beginning 0))
-    (should-not (get-text-property (point) 'keymap))
+    (should (eq #'agent-shell-markdown-copy-table-cell-at-point
+                (key-binding (kbd "RET"))))
     (should (eq #'agent-shell-next-item (key-binding (kbd "TAB"))))
     ;; A link in a cell still keeps its own.
     (should (search-forward "docs"))

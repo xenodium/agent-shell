@@ -1790,7 +1790,7 @@ For example, offer to kill associated shell session."
   (add-hook 'agent-shell-ui-post-expand-fragment-at-point-hook
             #'agent-shell--render-markdown nil t)
   (add-hook 'post-command-hook
-            #'agent-shell-markdown--highlight-table-cell-at-point nil t)
+            #'agent-shell-markdown--handle-point-in-table nil t)
   (agent-shell--enable-dnd)
   (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
   (agent-shell-viewport--update-header)

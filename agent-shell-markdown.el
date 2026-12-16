@@ -4148,6 +4148,39 @@ allocated narrower than its natural total, see
             (setq col (1+ col))))))
     min-widths))
 
+(defvar-keymap agent-shell-markdown--table-cell-map
+  :doc "Keymap active over a rendered table cell."
+  "RET" #'agent-shell-markdown-copy-table-cell-at-point
+  "<mouse-1>" #'agent-shell-markdown-copy-table-cell-at-point)
+
+(cl-defun agent-shell-markdown--tag-table (&key start end)
+  "Make the rendered table across [START, END) copy cells on RET or a click.
+
+Binds `agent-shell-markdown--table-cell-map' and a hand pointer on its
+cells, borders left alone, wherever nothing inside a cell (a link, say)
+binds keys of its own.
+
+The span's `rear-nonsticky' was replaced by the table's own, so this
+also marks these properties rear-nonsticky again, which is what stops
+a link's hint at its last character rather than one position past it.
+
+For example, tagging the row `│ a │ docs │', `docs' rendering a link,
+leaves `docs' opening its URL on RET and the rest of the row copying
+the cell under point."
+  (let ((pos start))
+    (while (< pos end)
+      (let ((next (min (next-single-property-change pos 'keymap nil end)
+                       (next-single-property-change
+                        pos 'agent-shell-markdown-table-cell nil end))))
+        (when (and (get-text-property pos 'agent-shell-markdown-table-cell)
+                   (not (get-text-property pos 'keymap)))
+          (add-text-properties pos next
+                               (list 'keymap agent-shell-markdown--table-cell-map
+                                     'pointer 'hand)))
+        (setq pos next))))
+  (dolist (property '(keymap pointer cursor-sensor-functions))
+    (agent-shell-markdown--add-rear-nonsticky start end property)))
+
 (defun agent-shell-markdown--render-table (table)
   "Render TABLE by replacing [:start, :end] with the rendered :source.
 
@@ -4206,13 +4239,7 @@ rendered region from inheriting either of our two properties."
       ;; follow-up pass and would otherwise render mostly greyed out.
       (agent-shell-markdown--mirror-face-to-font-lock-face table-start end)
       (put-text-property table-start end 'fontified t)
-      ;; A table echoes no hint of its own, but the blanket
-      ;; `rear-nonsticky' above replaced what a link rendered inside a
-      ;; cell left there.  Re-adding `cursor-sensor-functions' is what
-      ;; stops that link's hint at its last character, rather than
-      ;; answering one position past it.
-      (agent-shell-markdown--add-rear-nonsticky
-       table-start end 'cursor-sensor-functions))))
+      (agent-shell-markdown--tag-table :start table-start :end end))))
 
 (defun agent-shell-markdown-rerender-tables ()
   "Re-lay out tables whose stored width no longer matches the display.
@@ -5253,6 +5280,28 @@ Signals a `user-error' when point is not in a rendered table cell."
   "Overlays highlighting the table cell at point.
 Kept by `agent-shell-markdown--highlight-table-cell-at-point'.")
 
+(defun agent-shell-markdown--handle-point-in-table ()
+  "Highlight the table cell at point, echoing the key copying it.
+
+Highlights through `agent-shell-markdown--highlight-table-cell-at-point',
+and echoes each time point lands on another cell, unless what's at
+point binds keys of its own (a link, say) and echoes its own hint.
+
+For example, TAB from cell `A' to cell `B' highlights `B' and echoes
+\"Press RET to copy cell\"."
+  (let ((overlays agent-shell-markdown--active-table-cell-overlays))
+    (agent-shell-markdown--highlight-table-cell-at-point)
+    (when-let* ((agent-shell-markdown--active-table-cell-overlays)
+                ((not (eq overlays
+                          agent-shell-markdown--active-table-cell-overlays)))
+                ((eq (get-text-property (point) 'keymap)
+                     agent-shell-markdown--table-cell-map))
+                (hint (agent-shell-markdown--action-hint
+                       :action #'agent-shell-markdown-copy-table-cell-at-point
+                       :keymap agent-shell-markdown--table-cell-map
+                       :verb "copy cell")))
+      (agent-shell-markdown--echo-hint hint))))
+
 (defun agent-shell-markdown--highlight-table-cell-at-point ()
   "Highlight the table cell at point, if any.
 
@@ -5584,6 +5633,18 @@ whose stickiness would otherwise be dropped."
                              (cons property
                                    (delq property (copy-sequence sticky)))))
         (setq pos next)))))
+
+(defun agent-shell-markdown--echo-hint (text)
+  "Echo TEXT in the echo area without logging it to *Messages*.
+
+Hints echo again whenever point lands on what they describe, so logging
+them would only bury the messages worth keeping.  Like `agent-shell--echo',
+which this file can't use without requiring `agent-shell'.
+
+For example, TEXT \"Press RET to copy cell\" shows in the echo area and
+leaves *Messages* as it was."
+  (let ((message-log-max nil))
+    (message "%s" text)))
 
 (defun agent-shell-markdown--make-hint-sensor (hint)
   "Return a `cursor-sensor-functions' value echoing HINT on entry.
