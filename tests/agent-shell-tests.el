@@ -8911,6 +8911,7 @@ A claim skips the provider handler and core but still records activity."
   "Return an `agent-shell-mode' buffer NAME with BASE-NAME and session TITLE."
   (with-current-buffer (generate-new-buffer name)
     (setq major-mode 'agent-shell-mode)
+    (setq default-directory "/tmp/")
     (setq-local agent-shell--state
                 (agent-shell--make-state
                  :agent-config '((:buffer-name . "Claude")
@@ -9010,10 +9011,10 @@ A claim skips the provider handler and core but still records activity."
     (unwind-protect
         (should (equal (mapcar #'substring-no-properties
                                (agent-shell-tests--picker-candidates shells))
-                       '("proj    ready Fix flaky tests"
-                         "proj    ready Add tests"
-                         "proj<3> ready "
-                         "proj<4> ready ")))
+                       '("proj    ready Fix flaky tests  /tmp"
+                         "proj    ready Add tests  /tmp"
+                         "proj<3> ready   /tmp"
+                         "proj<4> ready   /tmp")))
       (seq-do #'kill-buffer shells))))
 
 (ert-deftest agent-shell--read-shell-buffer-default-names-test ()
@@ -9026,9 +9027,84 @@ A claim skips the provider handler and core but still records activity."
     (unwind-protect
         (should (equal (mapcar #'substring-no-properties
                                (agent-shell-tests--picker-candidates shells))
-                       '("proj    ready Fix flaky tests"
-                         "proj<2> ready Add tests")))
+                       '("proj    ready Fix flaky tests  /tmp"
+                         "proj<2> ready Add tests  /tmp")))
       (seq-do #'kill-buffer shells))))
+
+(ert-deftest agent-shell--format-relative-time-test ()
+  "Test times read as their largest whole unit, and nil as nil."
+  (should-not (agent-shell--format-relative-time nil))
+  (dolist (case '((0 . "now")
+                  (59 . "now")
+                  (60 . "1m")
+                  (3599 . "59m")
+                  (3600 . "1h")
+                  (7199 . "1h")
+                  (86399 . "23h")
+                  (86400 . "1d")
+                  (604799 . "6d")
+                  (604800 . "1w")
+                  (2591999 . "4w")
+                  (2592000 . "1mo")
+                  (31535999 . "12mo")
+                  (31536000 . "1y")
+                  (94608000 . "3y")))
+    (should (equal (agent-shell--format-relative-time
+                    (time-subtract nil (car case)))
+                   (cdr case)))))
+
+(ert-deftest agent-shell--read-shell-buffer-active-test ()
+  "Test candidates show how long ago each shell was active, right-aligned."
+  (let ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
+        (shells (list (agent-shell-tests--make-named-shell
+                       "Claude @ a" nil "First")
+                      (agent-shell-tests--make-named-shell
+                       "Claude @ b" nil "Second")
+                      (agent-shell-tests--make-named-shell
+                       "Claude @ c" nil "Third"))))
+    (unwind-protect
+        (progn
+          (with-current-buffer (nth 0 shells)
+            (map-put! agent-shell--state :last-activity-time
+                      (time-subtract nil 180)))
+          (with-current-buffer (nth 1 shells)
+            (map-put! agent-shell--state :last-activity-time
+                      (time-subtract nil (* 12 60))))
+          (should (equal (mapcar #'substring-no-properties
+                                 (agent-shell-tests--picker-candidates shells))
+                         '("a ready  3m First  /tmp"
+                           "b ready 12m Second  /tmp"
+                           "c ready     Third  /tmp"))))
+      (seq-do #'kill-buffer shells))))
+
+(ert-deftest agent-shell--truncate-location-test ()
+  "Test long locations keep their end, cut to the given width."
+  (should (equal (agent-shell--truncate-location
+                  :location "~/src/proj" :max-width 20)
+                 "~/src/proj"))
+  (should (equal (agent-shell--truncate-location
+                  :location "~/src/worktrees/fix-flaky-tests" :max-width 20)
+                 "…ees/fix-flaky-tests")))
+
+(ert-deftest agent-shell--read-shell-buffer-location-test ()
+  "Test candidates end with their location, flush right and matchable."
+  (let ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
+        (shell (agent-shell-tests--make-named-shell
+                "Claude @ proj" nil "Fix flaky tests")))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq default-directory "/src/worktrees/fix-flaky-tests/"))
+          (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 60)))
+            (let ((candidate (car (agent-shell-tests--picker-candidates
+                                   (list shell)))))
+              (should (equal (substring-no-properties candidate)
+                             "proj ready Fix flaky tests  …ees/fix-flaky-tests"))
+              (should (equal (get-text-property
+                              (- (length candidate) (length "…ees/fix-flaky-tests") 1)
+                              'display candidate)
+                             '(space :align-to (- right 21)))))))
+      (kill-buffer shell))))
 
 (ert-deftest agent-shell--refresh-buffer-name-test ()
   "A function format renames the shell, until renamed by other means."
