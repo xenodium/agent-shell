@@ -2463,32 +2463,36 @@ buffers are available or nothing was selected."
   (let* ((entries (mapcar
                    (lambda (buffer)
                      (with-current-buffer buffer
-                       (list (cons :buffer buffer)
-                             (cons :icon (when agent-shell-show-config-icons
-                                           (agent-shell--config-icon
-                                            :config (map-elt agent-shell--state
-                                                             :agent-config))))
-                             ;; Titled names list their base; the title has
-                             ;; its own column.
-                             (cons :name (or (when (eq agent-shell-buffer-name-format
-                                                       'agent-shell-buffer-name-with-title)
-                                               (map-elt agent-shell--state :base-buffer-name))
+                       (let ((base-buffer-name
+                              (when (eq agent-shell-buffer-name-format
+                                        'agent-shell-buffer-name-with-title)
+                                (map-elt agent-shell--state :base-buffer-name))))
+                         (list (cons :buffer buffer)
+                               (cons :icon (when agent-shell-show-config-icons
+                                             (agent-shell--config-icon
+                                              :config (map-elt agent-shell--state
+                                                               :agent-config))))
+                               (cons :name (if base-buffer-name
+                                               (replace-regexp-in-string "<[0-9]+>\\'" ""
+                                                                         base-buffer-name)
                                              (buffer-name buffer)))
-                             (cons :agent-identifier
-                                   (map-nested-elt agent-shell--state
-                                                   '(:agent-config :identifier)))
-                             ;; The config's `:buffer-name' is the agent's
-                             ;; display name (e.g. "Claude"), the same value
-                             ;; `agent-shell--format-buffer-name' builds from.
-                             (cons :buffer-name-prefix
-                                   (agent-shell--buffer-name-prefix
-                                    (map-nested-elt agent-shell--state
-                                                    '(:agent-config :buffer-name))))
-                             (cons :status (symbol-name (agent-shell-status)))
-                             (cons :title (or (agent-shell--short-session-title
-                                               (map-nested-elt agent-shell--state
-                                                               '(:session :title)))
-                                              "")))))
+                               (cons :unique-name (or base-buffer-name
+                                                      (buffer-name buffer)))
+                               (cons :agent-identifier
+                                     (map-nested-elt agent-shell--state
+                                                     '(:agent-config :identifier)))
+                               ;; The config's `:buffer-name' is the agent's
+                               ;; display name (e.g. "Claude"), the same value
+                               ;; `agent-shell--format-buffer-name' builds from.
+                               (cons :buffer-name-prefix
+                                     (agent-shell--buffer-name-prefix
+                                      (map-nested-elt agent-shell--state
+                                                      '(:agent-config :buffer-name))))
+                               (cons :status (symbol-name (agent-shell-status)))
+                               (cons :title (or (agent-shell--short-session-title
+                                                 (map-nested-elt agent-shell--state
+                                                                 '(:session :title)))
+                                                ""))))))
                    (or buffers
                        (agent-shell-buffers)
                        (user-error "No agent-shell buffers"))))
@@ -2502,12 +2506,22 @@ buffers are available or nothing was selected."
          (homogeneous (seq-every-p (lambda (id)
                                      (eq id (seq-first agent-identifiers)))
                                    agent-identifiers))
+         ;; Names keep their <N> only when another candidate shares both
+         ;; name and title, so the two can still be told apart.
          (display-name (lambda (e)
-                         (if (and (or force-short-names homogeneous)
-                                  (map-elt e :buffer-name-prefix))
-                             (string-remove-prefix (map-elt e :buffer-name-prefix)
-                                                   (map-elt e :name))
-                           (map-elt e :name))))
+                         (let ((name (if (seq-some (lambda (other)
+                                                     (and (not (eq other e))
+                                                          (equal (map-elt other :name)
+                                                                 (map-elt e :name))
+                                                          (equal (map-elt other :title)
+                                                                 (map-elt e :title))))
+                                                   entries)
+                                         (map-elt e :unique-name)
+                                       (map-elt e :name))))
+                           (if (and (or force-short-names homogeneous)
+                                    (map-elt e :buffer-name-prefix))
+                               (string-remove-prefix (map-elt e :buffer-name-prefix) name)
+                             name))))
          (name-width (apply #'max (mapcar (lambda (e)
                                             (length (funcall display-name e)))
                                           entries)))

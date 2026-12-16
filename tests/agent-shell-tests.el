@@ -8995,33 +8995,40 @@ A claim skips the provider handler and core but still records activity."
     candidates))
 
 (ert-deftest agent-shell--read-shell-buffer-titled-names-test ()
-  "Test titled names of one agent list exactly as their untitled names did."
-  (let ((agent-shell-buffer-name-format 'default)
-        (untitled (list (agent-shell-tests--make-named-shell
-                         "Claude Agent @ proj" nil "Fix flaky tests")
-                        (agent-shell-tests--make-named-shell
-                         "Claude Agent @ proj<2>" nil "Add tests"))))
+  "Test titled names drop their <N> unless another shares name and title."
+  (let* ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
+         (shells (list (agent-shell-tests--make-named-shell
+                        "Claude @ proj: Fix flaky tests"
+                        "Claude @ proj" "Fix flaky tests")
+                       (agent-shell-tests--make-named-shell
+                        "Claude @ proj: Add tests"
+                        "Claude @ proj<2>" "Add tests")
+                       (agent-shell-tests--make-named-shell
+                        "Claude @ proj<3>")
+                       (agent-shell-tests--make-named-shell
+                        "Claude @ proj<4>"))))
     (unwind-protect
-        (let ((expected (agent-shell-tests--picker-candidates untitled)))
-          (seq-do #'kill-buffer untitled)
-          (setq untitled nil)
-          (let* ((agent-shell-buffer-name-format 'agent-shell-buffer-name-with-title)
-                 (titled (list (agent-shell-tests--make-named-shell
-                                "Claude @ proj: Fix flaky tests"
-                                "Claude @ proj" "Fix flaky tests")
-                               (agent-shell-tests--make-named-shell
-                                "Claude @ proj: Add tests"
-                                "Claude @ proj<2>" "Add tests"))))
-            (unwind-protect
-                (progn
-                  (should (equal (mapcar #'substring-no-properties expected)
-                                 '("proj    ready Fix flaky tests"
-                                   "proj<2> ready Add tests")))
-                  (should (equal-including-properties
-                           (agent-shell-tests--picker-candidates titled)
-                           expected)))
-              (seq-do #'kill-buffer titled))))
-      (seq-do #'kill-buffer untitled))))
+        (should (equal (mapcar #'substring-no-properties
+                               (agent-shell-tests--picker-candidates shells))
+                       '("proj    ready Fix flaky tests"
+                         "proj    ready Add tests"
+                         "proj<3> ready "
+                         "proj<4> ready ")))
+      (seq-do #'kill-buffer shells))))
+
+(ert-deftest agent-shell--read-shell-buffer-default-names-test ()
+  "Test names in the `default' format list as their buffers are named."
+  (let ((agent-shell-buffer-name-format 'default)
+        (shells (list (agent-shell-tests--make-named-shell
+                       "Claude Agent @ proj" nil "Fix flaky tests")
+                      (agent-shell-tests--make-named-shell
+                       "Claude Agent @ proj<2>" nil "Add tests"))))
+    (unwind-protect
+        (should (equal (mapcar #'substring-no-properties
+                               (agent-shell-tests--picker-candidates shells))
+                       '("proj    ready Fix flaky tests"
+                         "proj<2> ready Add tests")))
+      (seq-do #'kill-buffer shells))))
 
 (ert-deftest agent-shell--refresh-buffer-name-test ()
   "A function format renames the shell, until renamed by other means."
