@@ -2196,6 +2196,8 @@ body
       (should (eq (get-text-property i 'face with-lang)
                   'agent-shell-markdown-source-block-language))
       (should (eq (get-text-property i 'pointer with-lang) 'hand))
+      (should (equal (get-text-property i 'help-echo with-lang)
+                     "Copy block"))
       (should (keymapp (get-text-property i 'keymap with-lang))))))
 
 (ert-deftest agent-shell-markdown-source-block-copy-hint-follows-binding ()
@@ -4255,7 +4257,8 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
         (should-not (agent-shell-markdown-table-cell-at-point (1- (point))))))))
 
 (ert-deftest agent-shell-markdown-table-ret-copies-cell ()
-  ;; RET on a cell copies it, and borders bind no keys of their own.
+  ;; RET on a cell copies it, a click only moves point, and borders bind
+  ;; no keys of their own.
   (with-temp-buffer
     (insert "| A | B |
 |---|---|
@@ -4266,7 +4269,9 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
       (goto-char (point-min))
       (should-not (get-text-property (point) 'keymap))
       (search-forward "two")
-      (should (eq (get-text-property (point) 'pointer) 'hand))
+      (should-not (lookup-key (get-text-property (point) 'keymap)
+                              [mouse-1]))
+      (should-not (get-text-property (point) 'pointer))
       (call-interactively (lookup-key (get-text-property (point) 'keymap)
                                       (kbd "RET")))
       (should (equal (current-kill 0) "two")))))
@@ -4298,6 +4303,67 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
       (should (equal (nreverse echoed)
                      '(("Press RET to copy cell" nil)
                        ("Press RET to copy cell" nil)))))))
+
+(ert-deftest agent-shell-markdown-source-block-ret-copies-from-anywhere ()
+  ;; RET copies a code block's body from anywhere in its panel, entering
+  ;; it says so, and only the label copies on a click.
+  (with-temp-buffer
+    (insert "```elisp
+(foo)
+```
+")
+    (agent-shell-markdown-replace-markup)
+    (let ((kill-ring nil)
+          (echoed nil))
+      (goto-char (point-min))
+      (search-forward "(foo")
+      (should-not (lookup-key (get-text-property (point) 'keymap) [mouse-1]))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (setq echoed (apply #'format format-string args)))))
+        (funcall (seq-first (get-text-property (point)
+                                               'cursor-sensor-functions))
+                 nil nil 'entered))
+      (should (equal echoed "Press RET to copy block"))
+      (call-interactively (lookup-key (get-text-property (point) 'keymap)
+                                      (kbd "RET")))
+      (should (equal (current-kill 0) "(foo)"))
+      (goto-char (point-min))
+      (search-forward "elisp")
+      (should (lookup-key (get-text-property (point) 'keymap) [mouse-1])))))
+
+(ert-deftest agent-shell-markdown-echo-hint-waits-for-click-to-finish ()
+  ;; A hint echoed by a mouse press waits out the press, then shows
+  ;; after the release, unless the release echoed something of its own.
+  (let ((press `(down-mouse-1 ,(list (selected-window) 1 '(0 . 0) 0)))
+        (release `(mouse-1 ,(list (selected-window) 1 '(0 . 0) 0)))
+        (post-command-hook nil)
+        (agent-shell-markdown--pending-hint nil)
+        (shown nil)
+        (echoed nil))
+    (cl-letf (((symbol-function 'message)
+               (lambda (format-string &rest args)
+                 (push (apply #'format format-string args) echoed)))
+              ((symbol-function 'current-message)
+               (lambda () shown)))
+      (let ((last-input-event press))
+        (agent-shell-markdown--echo-hint "Press RET to copy quote")
+        (should-not echoed)
+        (run-hooks 'post-command-hook)
+        (should-not echoed))
+      (let ((last-input-event release))
+        (run-hooks 'post-command-hook))
+      (should (equal echoed '("Press RET to copy quote")))
+      (should-not post-command-hook)
+      ;; The release's own message wins over the hint.
+      (setq echoed nil
+            shown "Code block copied")
+      (let ((last-input-event press))
+        (agent-shell-markdown--echo-hint "Press RET to copy"))
+      (let ((last-input-event release))
+        (run-hooks 'post-command-hook))
+      (should-not echoed)
+      (should-not post-command-hook))))
 
 (ert-deftest agent-shell-markdown-table-cell-ranges-span-cell-area ()
   ;; A cell spans its text and padding between its pipes, on every line

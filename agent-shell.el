@@ -2956,20 +2956,8 @@ behind.  Signals a `user-error' when point is not on a link."
         (message "Link copied: %s" url))
     (user-error "No link at point")))
 
-(defun agent-shell-copy-source-block-at-point (&optional pos)
-  "Copy the rendered fenced code block body at POS (or point) to the kill ring.
-
-Copies the code without its fences or language label, from anywhere in
-the block, its label and padding included.  Signals a `user-error' when
-point is not on a rendered code block."
-  (declare (modes agent-shell-mode
-                  agent-shell-viewport-view-mode))
-  (interactive)
-  (if-let* ((body (agent-shell-markdown-source-block-at-point pos)))
-      (progn
-        (kill-new body)
-        (message "Code block copied"))
-    (user-error "No code block at point")))
+(define-obsolete-function-alias 'agent-shell-copy-source-block-at-point
+  #'agent-shell-markdown-copy-source-block-at-point "1.0.6")
 
 (defun agent-shell-copy-dwim ()
   "Copy the region, or the rendered markdown element at point.
@@ -2979,7 +2967,7 @@ innermost element at point, checked in this order:
 
   - Link: see `agent-shell-copy-link-url-at-point'.
   - Table cell: see `agent-shell-markdown-copy-table-cell-at-point'.
-  - Code block body: see `agent-shell-copy-source-block-at-point'.
+  - Code block body: see `agent-shell-markdown-copy-source-block-at-point'.
   - Blockquote: see `agent-shell-markdown-copy-blockquote-at-point'.
 
 Falls back to `kill-ring-save' when point is on none of them.
@@ -2997,7 +2985,7 @@ For example, with point on \"docs\" in a table cell rendered from
    ((agent-shell-markdown-table-cell-at-point)
     (agent-shell-markdown-copy-table-cell-at-point))
    ((agent-shell-markdown-source-block-at-point)
-    (agent-shell-copy-source-block-at-point))
+    (agent-shell-markdown-copy-source-block-at-point))
    ((agent-shell-markdown-blockquote-at-point)
     (agent-shell-markdown-copy-blockquote-at-point))
    (t

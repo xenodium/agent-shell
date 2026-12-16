@@ -1459,7 +1459,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-copy-last-output                            | Copy the last agent output to the kill ring.                                   |
 |                                                       | agent-shell-copy-link-url-at-point                      | Copy the rendered Markdown link URL at POS (or point) to the kill ring.        |
 |                                                       | agent-shell-copy-session-id                             | Copy the current session ID to the kill ring.                                  |
-|                                                       | agent-shell-copy-source-block-at-point                  | Copy the rendered fenced code block body at POS (or point) to the kill ring.   |
+|                                                       | agent-shell-copy-source-block-at-point                  | Copy the body of the code block at POS (or point) to the kill ring.            |
 |                                                       | agent-shell-cursor-start-agent                          | Start an interactive Cursor agent shell.                                       |
 | C-<tab>                                               | agent-shell-cycle-session-mode                          | Cycle through available session modes for the current `agent-shell' session.   |
 |                                                       | agent-shell-deepseek-start-agent                        | Start an interactive DeepSeek Harness agent shell.                             |
@@ -1493,6 +1493,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-list-edit-indent-line                       | Indent the current list item.                                                  |
 |                                                       | agent-shell-list-edit-mode                              | Minor mode for editing markdown-style lists.                                   |
 |                                                       | agent-shell-markdown-copy-blockquote-at-point           | Copy the markdown quoted by the blockquote at POS (or point) to the kill ring. |
+|                                                       | agent-shell-markdown-copy-source-block-at-point         | Copy the body of the code block at POS (or point) to the kill ring.            |
 |                                                       | agent-shell-markdown-copy-table-cell-at-point           | Copy the text of the table cell at POS (or point) to the kill ring.            |
 |                                                       | agent-shell-markdown-image-scale-decrease               | Narrow the image at point, or every image in the buffer, by one step.          |
 |                                                       | agent-shell-markdown-image-scale-increase               | Widen the image at point, or every image in the buffer, by one step.           |
