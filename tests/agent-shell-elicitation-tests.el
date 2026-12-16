@@ -48,8 +48,7 @@ pushed, newest first."
   (declare (indent 1) (debug t))
   (let ((bodies (or bodies-var (gensym "bodies"))))
     `(with-temp-buffer
-       (let ((agent-shell-elicitation--experimental-feature-enabled t)
-             (,state-var (agent-shell-elicitation-tests--state))
+       (let ((,state-var (agent-shell-elicitation-tests--state))
              (,sent-var nil)
              (,bodies nil))
          (cl-letf (((symbol-function 'agent-shell--state)
@@ -581,19 +580,6 @@ sent; answering it would claim a capability we do not have."
     (should-not bodies)
     (should-not (agent-shell-elicitation--get state 5))))
 
-(ert-deftest agent-shell-elicitation-disabled-answers-method-not-found-test ()
-  "With the feature off, a form request is a method we do not implement.
-
-The capability goes unadvertised, so this only happens if an agent asks
-anyway.  Answering keeps it from waiting on a form nobody will see."
-  (agent-shell-elicitation-tests--with-shell (state sent bodies)
-    (let ((agent-shell-elicitation--experimental-feature-enabled nil))
-      (agent-shell--on-request
-       :state state
-       :acp-request (agent-shell-elicitation-tests--request :id 5)))
-    (should (equal (map-nested-elt (seq-first sent) '(:error code)) -32601))
-    (should-not (agent-shell-elicitation--get state 5))))
-
 (ert-deftest agent-shell-elicitation-submit-gate-test ()
   "Submit is gated by required fields, and says which way it is stuck.
 
@@ -868,7 +854,7 @@ it, so removing the form would erase the only account of what was asked."
 ;;; Capability
 
 (ert-deftest agent-shell-elicitation-capability-advertises-form-only-test ()
-  "The handshake advertises `form' elicitation while the feature is enabled.
+  "The handshake advertises `form' elicitation.
 
 Unadvertised, a conforming agent never raises a form to begin with."
   (cl-flet ((elicitation ()
@@ -886,9 +872,7 @@ Unadvertised, a conforming agent never raises a form to begin with."
                        :shell-buffer (current-buffer)
                        :on-initiated #'ignore))))
                 (map-nested-elt sent '(:params clientCapabilities elicitation)))))
-    (let ((agent-shell-elicitation--experimental-feature-enabled t))
-      (should (equal (json-serialize (elicitation)) "{\"form\":{}}")))
-    (should-not (elicitation))))
+    (should (equal (json-serialize (elicitation)) "{\"form\":{}}"))))
 
 
 ;;; Keys and navigation
@@ -956,8 +940,7 @@ so a control whose action reaches no branch of
 The buffer is displayed rather than temporary: key dispatch goes
 through the selected window, so keys pressed at a buffer nobody is
 showing resolve against something else entirely."
-  (let ((agent-shell-elicitation--experimental-feature-enabled t)
-        (buffer (generate-new-buffer "*agent-shell-elicitation-keys-test*"))
+  (let ((buffer (generate-new-buffer "*agent-shell-elicitation-keys-test*"))
         (sent nil))
     (unwind-protect
         (progn
@@ -1223,8 +1206,7 @@ is: elsewhere a field merely ending in `_custom' stays a field."
 
 (ert-deftest agent-shell-elicitation-picking-again-clears-the-pick-test ()
   "RET on the option already picked clears it, leaving the question unanswered."
-  (let ((agent-shell-elicitation--experimental-feature-enabled t)
-        (buffer (generate-new-buffer "*agent-shell-elicitation-clear-test*"))
+  (let ((buffer (generate-new-buffer "*agent-shell-elicitation-clear-test*"))
         (sent nil))
     (unwind-protect
         (progn
