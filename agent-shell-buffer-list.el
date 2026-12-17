@@ -39,6 +39,7 @@
 (declare-function agent-shell--format-relative-time "agent-shell")
 (declare-function agent-shell--truncate-location "agent-shell")
 (declare-function agent-shell-last-activity-time "agent-shell")
+(declare-function agent-shell-rename-session "agent-shell")
 (declare-function agent-shell-buffers "agent-shell")
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell-unsubscribe "agent-shell")
@@ -78,6 +79,7 @@ See `agent-shell-buffer-list-toggle-full-names'.")
   "U" #'agent-shell-buffer-list-unmark-all
   "t" #'agent-shell-buffer-list-toggle-marks
   "k" #'agent-shell-buffer-list-kill
+  "R" #'agent-shell-buffer-list-rename
   "(" #'agent-shell-buffer-list-toggle-full-names)
 
 (define-derived-mode agent-shell-buffer-list-mode tabulated-list-mode "Agent Shells"
@@ -277,6 +279,19 @@ refreshes the list just once."
   "Return the shell buffer listed at point, or signal a `user-error'."
   (or (tabulated-list-get-id)
       (user-error "No shell on this line")))
+
+(defun agent-shell-buffer-list-rename ()
+  "Rename the session of the marked shell, or the shell at point if none.
+
+Signals an error when more than one shell is marked.
+See `agent-shell-rename-session'."
+  (interactive nil agent-shell-buffer-list-mode)
+  (let ((marked (seq-filter #'buffer-live-p agent-shell-buffer-list--marked)))
+    (when (cdr marked)
+      (user-error "Rename only one session at a time"))
+    (with-current-buffer (or (car marked)
+                             (agent-shell-buffer-list--shell-at-point))
+      (call-interactively #'agent-shell-rename-session))))
 
 (defun agent-shell-buffer-list-visit ()
   "Switch to the shell at point.

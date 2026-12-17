@@ -218,6 +218,48 @@ Locations longer than a third of the window keep their end."
                     (aref (cadr (car tabulated-list-entries)) 3))
                    "Fix flaky tests"))))
 
+(ert-deftest agent-shell-buffer-list-rename-test ()
+  "Test renaming the shell at point updates its title in the list."
+  (agent-shell-buffer-list-tests--with-list
+      (list (agent-shell-buffer-list-tests--make-shell :name "Claude @ a")
+            (agent-shell-buffer-list-tests--make-shell :name "Claude @ b"))
+    (with-current-buffer (nth 1 shells)
+      (map-put! agent-shell--state :supports-session-set-title t)
+      (map-put! (map-elt agent-shell--state :session) :id "session-b"))
+    (agent-shell-buffer-list-tests--goto (nth 1 shells))
+    (cl-letf (((symbol-function 'read-string)
+               (lambda (&rest _) "Fix flaky tests"))
+              ((symbol-function 'agent-shell--send-request)
+               (cl-function
+                (lambda (&key on-success &allow-other-keys)
+                  (funcall on-success '((title . "Fix flaky tests")))))))
+      (agent-shell-buffer-list-rename))
+    (agent-shell-buffer-list--refresh)
+    (should (equal (seq-map (lambda (entry)
+                              (substring-no-properties (aref (cadr entry) 3)))
+                            tabulated-list-entries)
+                   '("" "Fix flaky tests")))))
+
+(ert-deftest agent-shell-buffer-list-rename-marked-test ()
+  "Test renaming refuses multiple marked shells and uses a single marked one."
+  (agent-shell-buffer-list-tests--with-list
+      (list (agent-shell-buffer-list-tests--make-shell :name "Claude @ a")
+            (agent-shell-buffer-list-tests--make-shell :name "Claude @ b"))
+    (let ((renamed nil))
+      (cl-letf (((symbol-function 'agent-shell-rename-session)
+                 (lambda ()
+                   (interactive)
+                   (push (current-buffer) renamed))))
+        (agent-shell-buffer-list-mark-all)
+        (should-error (agent-shell-buffer-list-rename) :type 'user-error)
+        (should-not renamed)
+        (agent-shell-buffer-list-unmark-all)
+        (agent-shell-buffer-list-tests--goto (nth 1 shells))
+        (agent-shell-buffer-list-mark)
+        (agent-shell-buffer-list-tests--goto (nth 0 shells))
+        (agent-shell-buffer-list-rename)
+        (should (equal renamed (list (nth 1 shells))))))))
+
 (ert-deftest agent-shell-buffer-list-unsubscribes-when-killed-test ()
   "Test killing the list removes its subscriptions from the shells."
   (agent-shell-buffer-list-tests--with-list
