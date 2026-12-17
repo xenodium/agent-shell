@@ -10,6 +10,30 @@
   (file-name-directory (or load-file-name buffer-file-name))
   "Directory holding this test file.")
 
+(ert-deftest agent-shell-write-preserves-unchanged-text-on-timeout ()
+  (skip-unless (>= emacs-major-version 31))
+  (let ((old (concat "préfixe " (make-string 200000 ?A) " suffixe"))
+        (new (concat "préfixe " (make-string 200001 ?a) " suffixe")))
+    (with-temp-buffer
+      (insert old)
+      (let ((target (current-buffer))
+            (prefix-marker (copy-marker 2))
+            (suffix-marker (copy-marker (1- (point-max))))
+            (case-fold-search t))
+        (add-hook 'before-change-functions
+                  (lambda (_beg _end)
+                    (should case-fold-search)
+                    (should (= (point-max) (1+ (length old)))))
+                  nil t)
+        (with-temp-buffer
+          (insert new)
+          (let ((source (current-buffer)))
+            (with-current-buffer target
+              (should-not (agent-shell--replace-file-buffer-contents source 0.000001))
+              (should (equal (buffer-string) new))
+              (should (= (marker-position prefix-marker) 2))
+              (should (= (marker-position suffix-marker) (1- (point-max)))))))))))
+
 (ert-deftest agent-shell-make-environment-variables-test ()
   "Test `agent-shell-make-environment-variables' function."
   ;; Test basic key-value pairs
