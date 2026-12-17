@@ -10840,7 +10840,9 @@ would ever render it."
         (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _d) t))
                   ((symbol-function 'image-supported-file-p) (lambda (_f) t))
                   ((symbol-function 'create-image) (lambda (&rest _) '(image :fake t)))
-                  ((symbol-function 'image-flush) (lambda (&rest _) nil)))
+                  ((symbol-function 'image-flush) (lambda (&rest _) nil))
+                  ;; Batch has no font to measure on a faked graphical display.
+                  ((symbol-function 'default-font-width) (lambda () 1)))
           (with-temp-buffer
             (insert (format "plot\n\n![alt](%s)" image-file))
             (put-text-property (point-min) (point-max) 'agent-shell-ui-section 'body)
