@@ -19,10 +19,13 @@
       (let ((target (current-buffer))
             (prefix-marker (copy-marker 2))
             (suffix-marker (copy-marker (1- (point-max))))
-            (case-fold-search t))
+            (case-fold-search t)
+            hook-ran)
         (add-hook 'before-change-functions
                   (lambda (_beg _end)
+                    (setq hook-ran t)
                     (should case-fold-search)
+                    (should (= (point-min) 1))
                     (should (= (point-max) (1+ (length old)))))
                   nil t)
         (with-temp-buffer
@@ -30,6 +33,7 @@
           (let ((source (current-buffer)))
             (with-current-buffer target
               (should-not (agent-shell--replace-file-buffer-contents source 0.000001))
+              (should hook-ran)
               (should (equal (buffer-string) new))
               (should (= (marker-position prefix-marker) 2))
               (should (= (marker-position suffix-marker) (1- (point-max)))))))))))
