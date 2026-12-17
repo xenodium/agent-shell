@@ -697,6 +697,55 @@ it is still picked up by the bare-URL linkifier."
                                      'agent-shell-ui-section nil))))
       (delete-file image-file))))
 
+(ert-deftest agent-shell-markdown-previews-padded-test ()
+  "Test previews alone on a line get a single blank line on each side.
+Two in a row share one blank line, an existing blank line isn't
+doubled, an image inside prose isn't padded, and the gap below waits
+for the next line to stream in."
+  (let ((first (make-temp-file "agent-shell-test" nil ".svg"))
+        (second (make-temp-file "agent-shell-test" nil ".svg")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _d) t))
+                  ((symbol-function 'image-supported-file-p) (lambda (_f) t))
+                  ((symbol-function 'create-image)
+                   (lambda (&rest _) '(image :type svg :fake t)))
+                  ((symbol-function 'image-flush) (lambda (&rest _) nil)))
+          ;; Bare paths and `![alt](url)' markup alike.
+          (with-temp-buffer
+            (insert (format "Here:\n%s\n![b](%s)\nDone.\n" first second))
+            (agent-shell-markdown-replace-markup :force t)
+            (should (equal (format "Here:\n\n%s\n\nb\n\nDone.\n" first)
+                           (buffer-substring-no-properties (point-min) (point-max))))
+            ;; Idempotent.
+            (agent-shell-markdown-replace-markup :force t)
+            (should (equal (format "Here:\n\n%s\n\nb\n\nDone.\n" first)
+                           (buffer-substring-no-properties (point-min) (point-max)))))
+          ;; Existing blank lines are kept, not doubled.
+          (with-temp-buffer
+            (insert (format "Here:\n\n%s\n\nDone.\n" first))
+            (agent-shell-markdown-replace-markup :force t)
+            (should (equal (format "Here:\n\n%s\n\nDone.\n" first)
+                           (buffer-substring-no-properties (point-min) (point-max)))))
+          ;; An image inside prose is left as is.
+          (with-temp-buffer
+            (insert (format "see ![a](%s) here\nnext\n" first))
+            (agent-shell-markdown-replace-markup :force t)
+            (should (equal "see a here\nnext\n"
+                           (buffer-substring-no-properties (point-min) (point-max)))))
+          ;; Streaming: the gap below arrives with the next line.
+          (with-temp-buffer
+            (insert (format "Here:\n%s\n" first))
+            (agent-shell-markdown-replace-markup)
+            (should (equal (format "Here:\n\n%s\n" first)
+                           (buffer-substring-no-properties (point-min) (point-max))))
+            (goto-char (point-max))
+            (insert "Done.\n")
+            (agent-shell-markdown-replace-markup)
+            (should (equal (format "Here:\n\n%s\n\nDone.\n" first)
+                           (buffer-substring-no-properties (point-min) (point-max))))))
+      (delete-file first)
+      (delete-file second))))
+
 (ert-deftest agent-shell-markdown-image-hints-open-key ()
   ;; A rendered image gives no hint that it's actionable beyond the hand
   ;; pointer, which only the mouse sees, so entering it echoes whichever

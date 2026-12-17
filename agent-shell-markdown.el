@@ -1671,6 +1671,9 @@ For example, the buffer \"see ![logo](logo.png)\" becomes
                        (image-keymap (agent-shell-markdown--make-ret-binding-map
                                       open-action)))
                   (put-text-property markup-start end 'display image)
+                  ;; So a preview standing alone on its line gets spaced
+                  ;; off its neighbours (see `--pad-previews').
+                  (put-text-property markup-start end 'agent-shell-markdown-preview t)
                   (when document
                     ;; So a reset knows which setting it goes back to.
                     (put-text-property markup-start end
@@ -1816,7 +1819,9 @@ renders the image in place of that text, and one containing just
                  (agent-shell-markdown--displayed-window-width))
                 (add-text-properties path-start path-end
                                      '(agent-shell-markdown-frozen t
-                                                                   rear-nonsticky (agent-shell-markdown-frozen))))
+                                                                   agent-shell-markdown-preview t
+                                                                   rear-nonsticky (agent-shell-markdown-frozen
+                                                                                   agent-shell-markdown-preview))))
               ;; Nothing to show in place, but a path standing on a line of
               ;; its own names a file to open all the same.
               (when resolved
@@ -3157,7 +3162,9 @@ bottom gap waits until no further row / item can fold in, and a list
 directly under a bold numbered line like `**1. Step**' hangs off it
 without a top gap.  Runs of such lines flush against prose get blank
 lines of their own (see
-`agent-shell-markdown--pad-bold-list-lookalikes').  See
+`agent-shell-markdown--pad-bold-list-lookalikes'), as do image and
+document previews standing alone on their lines (see
+`agent-shell-markdown--pad-previews').  See
 `agent-shell-markdown--frame-block' for the per-side rules.
 
 For example, a block the agent emitted flush against the text on
@@ -3196,7 +3203,81 @@ gains a blank line above and below it:
      #'agent-shell-markdown--bold-list-lookalike-p)
     ;; After lists, so a step below a list finds the list's bottom gap
     ;; already in place.
-    (agent-shell-markdown--pad-bold-list-lookalikes start)))
+    (agent-shell-markdown--pad-bold-list-lookalikes start)
+    (agent-shell-markdown--pad-previews start)))
+
+(defun agent-shell-markdown--preview-line-p (pos)
+  "Return non-nil when the line holding POS is an image or document preview.
+That is, a line holding nothing but one rendered preview (tagged
+`agent-shell-markdown-preview') and blanks.
+
+For example, a line holding just a rendered `/tmp/a.png' is a preview
+line, while \"see ![logo](logo.png) here\" is not."
+  (save-excursion
+    (goto-char pos)
+    (beginning-of-line)
+    (skip-chars-forward " \t")
+    (and (get-text-property (point) 'agent-shell-markdown-preview)
+         (progn
+           (goto-char (next-single-property-change
+                       (point) 'agent-shell-markdown-preview nil
+                       (line-end-position)))
+           (looking-at-p "[ \t]*$")))))
+
+(defun agent-shell-markdown--pad-previews (&optional start)
+  "Space each preview line off its neighbours with a single blank line.
+
+Scans from START, or `point-min' when nil.
+
+A preview line (see `agent-shell-markdown--preview-line-p') flush
+against another line gains a blank line on that side (see
+`agent-shell-markdown--insert-block-padding').  A side that is already
+blank is left alone, so two previews in a row share a single blank
+line between them.  As for other rendered blocks, the gap below waits
+until the next line has started streaming in.
+
+For example:
+
+  Here they are:
+  /tmp/a.png
+  /tmp/b.pdf
+  Done.
+
+renders as:
+
+  Here they are:
+
+  [image of a.png]
+
+  [first page of b.pdf]
+
+  Done."
+  (let ((inhibit-field-text-motion t)
+        (pos (or start (point-min))))
+    (save-excursion
+      (while (setq pos (text-property-any pos (point-max)
+                                          'agent-shell-markdown-preview t))
+        (goto-char pos)
+        (let ((line-end (copy-marker (line-end-position))))
+          (when (agent-shell-markdown--preview-line-p pos)
+            ;; Each gap goes in at a line's own newline, rather than
+            ;; ahead of a preview, so it carries none of the preview's
+            ;; properties.  Bottom first, which leaves POS valid for
+            ;; the top.
+            (when (and (< (1+ line-end) (point-max))
+                       (not (agent-shell-markdown--blank-line-at-p
+                             (1+ line-end))))
+              (goto-char line-end)
+              (agent-shell-markdown--insert-block-padding))
+            (goto-char pos)
+            (when-let* ((line-start (line-beginning-position))
+                        ((> line-start (point-min)))
+                        ((not (agent-shell-markdown--blank-line-at-p
+                               (1- line-start)))))
+              (goto-char (1- line-start))
+              (agent-shell-markdown--insert-block-padding)))
+          (setq pos (marker-position line-end))
+          (set-marker line-end nil))))))
 
 (defun agent-shell-markdown--separate-source-blocks (&optional start)
   "Insert a blank line between rendered source blocks that touch.
