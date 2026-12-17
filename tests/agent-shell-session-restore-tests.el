@@ -174,7 +174,7 @@ Used means resumed into the shell, or prompted from it."
                   ((symbol-function 'display-warning)
                    (lambda (_type message &rest _) (push message warnings))))
           (agent-shell-restore-all-sessions)
-          (should (equal prompt "Restore 4 sessions?"))
+          (should (equal prompt "Restore 4 agent-shell sessions?"))
           (should (equal displayed (last started-buffers)))
           (should (equal (nreverse started)
                          `((:config ,config :session-id "free" :cwd ,cwd

@@ -189,7 +189,7 @@ answered, whether restored or declined."
   (let ((sessions (or (seq-remove #'agent-shell--session-open-p
                                   (agent-shell--read-saved-sessions))
                       (user-error "No sessions to restore"))))
-    (when (y-or-n-p (format "Restore %d session%s?"
+    (when (y-or-n-p (format "Restore %d agent-shell session%s?"
                             (seq-length sessions)
                             (if (= (seq-length sessions) 1) "" "s")))
       (let ((shells nil))
