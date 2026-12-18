@@ -4771,6 +4771,38 @@ function before returning."
       (dolist (mode disabled)
         (funcall mode 1)))))
 
+(defun agent-shell--replace-file-buffer-contents (source max-secs)
+  "Replace the current buffer from SOURCE, limiting the diff to MAX-SECS."
+  (if (< emacs-major-version 31)
+      (with-suppressed-warnings ((obsolete replace-buffer-contents))
+        (replace-buffer-contents source max-secs))
+    (let* ((target (current-buffer))
+           (start (point-min))
+           (end (point-max))
+           (source-start (with-current-buffer source (point-min)))
+           (source-end (with-current-buffer source (point-max)))
+           (match (let ((case-fold-search nil))
+                    (compare-buffer-substrings nil start end source source-start source-end))))
+      (unless (zerop match)
+        (let* ((prefix (1- (abs match)))
+               (suffix 0)
+               (limit (- (min (- end start) (- source-end source-start)) prefix)))
+          (let ((case-fold-search nil))
+            (while (< suffix limit)
+              (let ((middle (/ (+ suffix limit 1) 2)))
+                (if (zerop (compare-buffer-substrings
+                            nil (- end middle) (- end suffix)
+                            source (- source-end middle) (- source-end suffix)))
+                    (setq suffix middle)
+                  (setq limit (1- middle))))))
+          ;; On timeout Emacs 31 uses the source buffer's accessible text.
+          (with-current-buffer source
+            (save-restriction
+              (narrow-to-region (+ source-start prefix) (- source-end suffix))
+              (with-current-buffer target
+                (replace-region-contents (+ start prefix) (- end suffix)
+                                         source max-secs)))))))))
+
 (cl-defun agent-shell--on-fs-write-text-file-request (&key state acp-request)
   "Handle fs/write_text_file ACP-REQUEST with STATE."
   (condition-case err
@@ -4796,7 +4828,7 @@ function before returning."
                 (agent-shell--call-with-inhibited-minor-modes
                  agent-shell-write-inhibit-minor-modes
                  (lambda ()
-                   (replace-buffer-contents content-buffer 1.0)))
+                   (agent-shell--replace-file-buffer-contents content-buffer 1.0)))
                 (basic-save-buffer)))))
         (agent-shell--emit-event
          :event 'file-write
