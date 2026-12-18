@@ -230,6 +230,17 @@ without an `agent-shell-chat--tag' are left alone."
                     (agent-shell-chat--displayed-substring (point-min) (point-max)))
                    "hello"))))
 
+(ert-deftest agent-shell-chat--displayed-substring-signals-out-of-range ()
+  "A range outside the buffer signals, as `buffer-substring' does.
+A kill past the end of the buffer passes such a range."
+  (with-temp-buffer
+    (setq-local agent-shell-chat-mode t)
+    (insert "hello")
+    (should-error (agent-shell-chat--displayed-substring 3 9)
+                  :type 'args-out-of-range)
+    (should-error (agent-shell-chat--displayed-substring 0 3)
+                  :type 'args-out-of-range)))
+
 (ert-deftest agent-shell-chat--displayed-substring-passes-through-when-off ()
   "With chat mode off the region reads as plain `buffer-substring'."
   (with-temp-buffer

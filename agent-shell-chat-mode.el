@@ -430,6 +430,10 @@ which is layout padding like the `line-prefix' a copy already drops.
 
 Returns `buffer-substring' unchanged when chat mode is off.
 
+Like `buffer-substring', signals `args-out-of-range' when START or END
+is outside the accessible portion of the buffer.  A kill past the end
+of the buffer, such as \\`M-- DEL' near the end, passes such a range.
+
 For example, over a labelled turn whose buffer text is \"Claude> hi\"
 but which shows
 
@@ -438,6 +442,9 @@ but which shows
   hi
 
 returns \"Me\\n\\nhi\"."
+  (unless (and (<= (point-min) start (point-max))
+               (<= (point-min) end (point-max)))
+    (signal 'args-out-of-range (list start end)))
   (if (bound-and-true-p agent-shell-chat-mode)
       (let ((pieces nil)
             (pos start))
