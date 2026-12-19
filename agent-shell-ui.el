@@ -1034,6 +1034,26 @@ Leaf: hide/show its body per `:collapsed'.  Group: recurse into children."
           (agent-shell-ui--apply-trailing-whitespace-invisible
            (map-elt body :start) (map-elt body :end)))))))
 
+(cl-defun agent-shell-ui--rescue-window-start (&key hidden-start hidden-end fallback)
+  "Move any window showing the current buffer out of [HIDDEN-START, HIDDEN-END).
+
+For each window whose `window-start' falls in [HIDDEN-START, HIDDEN-END),
+reposition `window-start' to the beginning of FALLBACK's line.  This keeps
+collapsing a tall group or fragment from leaving `window-start' stranded
+inside invisible text with the collapsed header off-screen above.
+
+For example, with a group header on line 1 (pos 1) and children spanning
+positions 20..500, calling this when `window-start' is 200 moves
+`window-start' to 1."
+  (let ((target (save-excursion
+                  (goto-char fallback)
+                  (line-beginning-position))))
+    (dolist (window (get-buffer-window-list (current-buffer) nil t))
+      (let ((start (window-start window)))
+        (when (and (>= start hidden-start)
+                   (< start hidden-end))
+          (set-window-start window target))))))
+
 (cl-defun agent-shell-ui--set-group-collapsed (&key group-qualified-id collapsed include-children)
   "Fold or unfold group GROUP-QUALIFIED-ID (recompute-on-toggle).
 COLLAPSED hides the whole child region regardless of child states;
@@ -1068,8 +1088,13 @@ collapsing closes them all.
                        :group-qualified-id group-qualified-id))
               (state (get-text-property (map-elt header :start) 'agent-shell-ui-state)))
     (if collapsed
-        (put-text-property (map-elt region :start) (map-elt region :end)
-                           'invisible t)
+        (progn
+          (put-text-property (map-elt region :start) (map-elt region :end)
+                             'invisible t)
+          (agent-shell-ui--rescue-window-start
+           :hidden-start (map-elt region :start)
+           :hidden-end (map-elt region :end)
+           :fallback (map-elt header :start)))
       (put-text-property (map-elt region :start) (map-elt region :end)
                          'invisible nil)
       (dolist (child (agent-shell-ui--group-children
@@ -1369,6 +1394,11 @@ state-property range first.  User-facing toggling goes through
         (put-text-property invisible-start
                            (map-elt body :end)
                            'invisible new-collapsed-state)
+        (when new-collapsed-state
+          (agent-shell-ui--rescue-window-start
+           :hidden-start invisible-start
+           :hidden-end (map-elt body :end)
+           :fallback (map-elt block :start)))
         ;; Update indicator
         (delete-region (map-elt indicator :start)
                        (map-elt indicator :end))

@@ -1573,6 +1573,69 @@ the first one left behind."
                               (map-elt second :start)
                               (map-elt second :end)))))))))))
 
+(ert-deftest agent-shell-ui-group-collapse-rescues-hidden-window-start-test ()
+  "Collapsing a group moves `window-start' out of its hidden child region.
+
+When `window-start' sits inside the child region being hidden, collapsing
+repositions it to the group header line so the header stays visible.
+When `window-start' is already before the group, it is left alone."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (agent-shell-ui-mode 1)
+      (insert "Above\n\n")
+      (dotimes (i 10)
+        (agent-shell-ui-update-fragment
+         (agent-shell-ui-make-fragment-model
+          :namespace-id "ns" :block-id (format "m%d" i)
+          :group-id "grp" :group-label "Activity" :group-expanded t
+          :label-left "run" :label-right (format "item %d" i) :body "output\n")
+         :expanded nil :navigation 'always))
+      (let* ((header (agent-shell-ui--group-header-range "ns-grp"))
+             (region (agent-shell-ui--group-child-region :group-qualified-id "ns-grp"))
+             (header-bol (save-excursion
+                           (goto-char (map-elt header :start))
+                           (line-beginning-position)))
+             (mid (+ (map-elt region :start)
+                     (/ (- (map-elt region :end) (map-elt region :start)) 2))))
+        (goto-char (point-max))
+        (set-window-start (selected-window) mid t)
+        (agent-shell-ui-set-group-collapsed-by-id
+         :namespace-id "ns" :block-id "grp" :collapsed t :no-undo t)
+        (should (= (window-start (selected-window)) header-bol))
+        ;; Expand, place window-start above the group, then collapse again.
+        (agent-shell-ui-set-group-collapsed-by-id
+         :namespace-id "ns" :block-id "grp" :collapsed nil :no-undo t)
+        (set-window-start (selected-window) (point-min) t)
+        (agent-shell-ui-set-group-collapsed-by-id
+         :namespace-id "ns" :block-id "grp" :collapsed t :no-undo t)
+        (should (= (window-start (selected-window)) (point-min)))))))
+
+(ert-deftest agent-shell-ui-leaf-collapse-rescues-hidden-window-start-test ()
+  "Collapsing a leaf fragment moves `window-start' out of its hidden body."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (agent-shell-ui-mode 1)
+      (insert "Intro\n\n")
+      (let* ((range (agent-shell-ui-update-fragment
+                     (agent-shell-ui-make-fragment-model
+                      :namespace-id "ns" :block-id "thought"
+                      :label-left "Thought"
+                      :body (mapconcat (lambda (n) (format "line %d" n))
+                                       (number-sequence 1 20) "\n"))
+                     :expanded t :navigation 'always))
+             (block-bol (save-excursion
+                          (goto-char (map-nested-elt range '(:block :start)))
+                          (line-beginning-position)))
+             (body-start (map-nested-elt range '(:body :start)))
+             (body-end (map-nested-elt range '(:body :end)))
+             (mid (+ body-start (/ (- body-end body-start) 2))))
+        (goto-char (point-max))
+        (set-window-start (selected-window) mid t)
+        (agent-shell-ui-collapse-fragment-by-id "ns" "thought")
+        (should (= (window-start (selected-window)) block-bol))))))
+
 ;;; provide
 
 (provide 'agent-shell-ui-tests)
