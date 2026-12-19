@@ -1911,12 +1911,17 @@ handles viewport mode detection, existing shell reuse, and project context."
       (agent-shell--display-buffer shell-buffer))))
 
 ;;;###autoload
-(defun agent-shell-new-shell ()
-  "Start a new agent shell.
+(defun agent-shell-new-shell (&optional arg)
+  "Start a new agent shell, even if others are already open.
 
-Always prompts for agent selection, even if existing shells are available."
-  (interactive)
-  (agent-shell '(4)))
+Skips the agent prompt when `agent-shell-preferred-agent-config' is set,
+unless invoked with \\[universal-argument] prefix ARG."
+  (interactive "P")
+  (if arg
+      (agent-shell--dwim :new-shell t
+                         :config (agent-shell-select-config
+                                  :prompt "Start new agent: "))
+    (agent-shell '(4))))
 
 ;;;###autoload
 (cl-defun agent-shell-new-temp-shell (&key config no-display)

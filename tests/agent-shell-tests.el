@@ -12624,6 +12624,24 @@ at or after point, which puts diagnostics from other lines at point."
       (agent-shell-active-message-hide :active-message active-message))
     (should-not messages)))
 
+(ert-deftest agent-shell-new-shell-prefix-prompts-for-agent-test ()
+  "A prefix argument prompts for the agent despite a preferred one."
+  (let ((agent-shell-preferred-agent-config 'preferred-agent)
+        (picked '((:identifier . picked-agent)))
+        (dwim-args nil))
+    (cl-letf (((symbol-function 'agent-shell--resolved-agent-configs)
+               (lambda () (list '((:identifier . preferred-agent)))))
+              ((symbol-function 'agent-shell-select-config)
+               (lambda (&rest _) picked))
+              ((symbol-function 'agent-shell--offer-saved-sessions)
+               #'ignore)
+              ((symbol-function 'agent-shell--dwim)
+               (lambda (&rest args) (setq dwim-args args))))
+      (agent-shell-new-shell)
+      (should (equal dwim-args '(:new-shell t)))
+      (agent-shell-new-shell '(4))
+      (should (equal dwim-args (list :new-shell t :config picked))))))
+
 (ert-deftest agent-shell-quick-prompt-requires-preferred-config-test ()
   "Without a preferred agent, no shell starts and nothing is read."
   (let ((agent-shell-preferred-agent-config nil)
