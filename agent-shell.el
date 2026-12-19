@@ -4,10 +4,10 @@
 
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
-;; Version: 1.0.9
+;; Version: 1.0.10
 ;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.3") (acp "0.21.1"))
 
-(defconst agent-shell--version "1.0.9")
+(defconst agent-shell--version "1.0.10")
 
 ;; Minimum dependency versions, as declared in the `Package-Requires'
 ;; header above.  Package managers that resolve versions enforce the
@@ -3078,7 +3078,7 @@ behind.  Signals a `user-error' when point is not on a link."
     (user-error "No link at point")))
 
 (define-obsolete-function-alias 'agent-shell-copy-source-block-at-point
-  #'agent-shell-markdown-copy-source-block-at-point "1.0.9")
+  #'agent-shell-markdown-copy-source-block-at-point "1.0.10")
 
 (defun agent-shell-copy-dwim ()
   "Copy the region, or the rendered markdown element at point.
