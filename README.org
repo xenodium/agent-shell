@@ -68,6 +68,7 @@ Works with 26 agents today, and any other that speaks ACP:
 
 Do take a look at all these blog posts as they showcase most =agent-shell= features.
 
+- [[https://xenodium.com/agent-shell-1-0][agent-shell 1.0]].
 - [[https://xenodium.com/agent-shell-0-98-updates][agent-shell 0.98 updates]].
 - [[https://xenodium.com/agent-shell-0-87-updates][agent-shell 0.87 updates]].
 - [[https://xenodium.com/agent-shell-0-78-updates][agent-shell 0.78 updates]].
