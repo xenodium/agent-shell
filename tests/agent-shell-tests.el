@@ -9498,6 +9498,105 @@ into, so busy state alone no longer sends the region to the queue."
             :busy t)
            '(:at-prompt t :mark-at-reading-place t))))
 
+(ert-deftest agent-shell-quote-region-xref-go-back-test ()
+  "Quoting puts the reading place on xref's stack, so going back resumes it."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (save-window-excursion
+                (switch-to-buffer (current-buffer))
+                (goto-char (point-min))
+                (search-forward "list the")
+                (let ((reading-place (point))
+                      (xref--history (cons nil nil)))
+                  (cl-letf (((symbol-function 'agent-shell--get-region)
+                             (lambda (&rest _) '((:content . "list the"))))
+                            ((symbol-function 'agent-shell--typing-at-prompt-p) #'ignore)
+                            ((symbol-function 'shell-maker-point-at-last-prompt-p) #'ignore)
+                            ((symbol-function 'region-active-p) (lambda () t)))
+                    (agent-shell-quote-region))
+                  (xref-go-back)
+                  (list :back-at-reading-place (= (point) reading-place))))))
+           '(:back-at-reading-place t))))
+
+(ert-deftest agent-shell-insert-xref-go-back-test ()
+  "Sending context from another buffer lets `xref-go-back' return to it."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (let ((shell (current-buffer))
+                    (origin (generate-new-buffer "*agent-shell-origin*"))
+                    (agent-shell-prefer-viewport-interaction nil)
+                    (xref--history (cons nil nil)))
+                (unwind-protect
+                    (with-selected-window (frame-first-window)
+                      (save-window-excursion
+                        (delete-other-windows)
+                        (switch-to-buffer origin)
+                        (insert "some source")
+                        (goto-char 3)
+                        (agent-shell-insert :text "context" :shell-buffer shell)
+                        (let ((landed-in-shell (eq (window-buffer) shell)))
+                          (xref-go-back)
+                          (list :landed-in-shell landed-in-shell
+                                :back-in-origin (eq (current-buffer) origin)
+                                :back-at-point (= (point) 3)))))
+                  (kill-buffer origin)))))
+           '(:landed-in-shell t :back-in-origin t :back-at-point t))))
+
+(ert-deftest agent-shell--dwim-xref-go-back-test ()
+  "Carrying context into a shell lets `xref-go-back' return to its source."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (let ((shell (current-buffer))
+                    (origin (generate-new-buffer "*agent-shell-origin*"))
+                    (agent-shell-prefer-viewport-interaction nil)
+                    (xref--history (cons nil nil)))
+                (unwind-protect
+                    (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                               (lambda (&rest _) shell))
+                              ((symbol-function 'agent-shell--context)
+                               (lambda (&rest _) "context from source")))
+                      (with-selected-window (frame-first-window)
+                        (save-window-excursion
+                          (delete-other-windows)
+                          (switch-to-buffer origin)
+                          (insert "some source")
+                          (goto-char 3)
+                          (agent-shell--dwim)
+                          (let ((landed-in-shell (eq (window-buffer) shell)))
+                            (xref-go-back)
+                            (list :landed-in-shell landed-in-shell
+                                  :back-in-origin (eq (current-buffer) origin)
+                                  :back-at-point (= (point) 3))))))
+                  (kill-buffer origin)))))
+           '(:landed-in-shell t :back-in-origin t :back-at-point t))))
+
+(ert-deftest agent-shell--push-origin-test ()
+  "Only landing in a shell other than the origin's buffer is pushed."
+  (let ((origin-buffer (generate-new-buffer "*agent-shell-origin*"))
+        (other (generate-new-buffer "*agent-shell-other*"))
+        (shell (generate-new-buffer "*agent-shell-shell*"))
+        (xref--history (cons nil nil)))
+    (with-current-buffer shell
+      (setq major-mode 'agent-shell-mode))
+    (unwind-protect
+        (with-selected-window (frame-first-window)
+          (save-window-excursion
+            (switch-to-buffer origin-buffer)
+            (let ((origin (point-marker)))
+              (agent-shell--push-origin origin)
+              (should-error (xref-go-back) :type 'user-error)
+              (switch-to-buffer other)
+              (agent-shell--push-origin origin)
+              (should-error (xref-go-back) :type 'user-error)
+              (switch-to-buffer shell)
+              (agent-shell--push-origin origin)
+              (xref-go-back)
+              (should (eq (current-buffer) origin-buffer)))))
+      (seq-do #'kill-buffer (list origin-buffer other shell)))))
+
 (ert-deftest agent-shell-quote-region-waits-for-prompt-test ()
   "Quoting before the first prompt waits for it, like other inserts.
 
