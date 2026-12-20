@@ -9634,6 +9634,41 @@ command runs locally instead of on the remote host."
                                                      :no-focus t))
     (should (string-empty-p (buffer-string)))))
 
+(ert-deftest agent-shell--insert-to-shell-buffer-lands-above-text-test ()
+  "Point lands above inserted text, on a line of its own after earlier input.
+
+An empty prompt lands on the prompt line.  Anything typed or inserted
+before gets a blank line to land on, rather than the end of whatever
+came before."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (let ((input-start (agent-shell--prompt-input-start))
+                    (landings nil))
+                (cl-letf (((symbol-function 'agent-shell--display-buffer) #'ignore))
+                  (seq-doseq (text '("first.el:1" "second.el:2"))
+                    (goto-char (point-min))
+                    (agent-shell--insert-to-shell-buffer :text text
+                                                         :shell-buffer (current-buffer))
+                    (push (point) landings)
+                    (when (equal text "first.el:1")
+                      (insert "blah"))))
+                (list :input (buffer-substring-no-properties input-start (point-max))
+                      :landings (seq-map (lambda (pos) (- pos input-start))
+                                         (seq-reverse landings))))))
+           '(:input "blah\n\nfirst.el:1\n\n\n\nsecond.el:2"
+             :landings (0 18)))))
+
+(ert-deftest agent-shell-viewport--append-text-test ()
+  "Appended text gets a blank line to land on only after existing content."
+  (with-temp-buffer
+    (insert "\n")
+    (should (equal (agent-shell-viewport--append-text "first.el:1")
+                   '((:start . 2) (:end . 14) (:landing . 2))))
+    (should (equal (agent-shell-viewport--append-text "second.el:2")
+                   '((:start . 14) (:end . 29) (:landing . 16))))
+    (should (equal (buffer-string) "\n\n\nfirst.el:1\n\n\n\nsecond.el:2"))))
+
 (ert-deftest agent-shell-submit-leaves-refused-input-untouched-test ()
   "A refused prompt leaves what was typed exactly as it was.
 

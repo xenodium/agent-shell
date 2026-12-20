@@ -118,6 +118,38 @@ restored while the peeked interaction is the same one.")
 ;; Survives mode switches (edit <-> view) which clear buffer-local vars.
 (put 'agent-shell-viewport--ring-index 'permanent-local t)
 
+(defun agent-shell-viewport--append-text (text)
+  "Return where TEXT went after appending it to the compose buffer.
+
+TEXT is separated from any existing content by a blank line.  When
+there is content already, a blank line of its own is added above TEXT
+to land on, so a question about TEXT can be typed there.
+
+For example, appending \"foo.el:1\" to \"bar.el:2\" leaves
+
+  bar.el:2
+
+  <landing>
+
+  foo.el:1
+
+and returns
+
+  ((:start . START)
+   (:end . END)
+   (:landing . LANDING))"
+  (save-excursion
+    (let ((start (goto-char (point-max)))
+          (landing (point-max)))
+      (insert "\n\n")
+      (unless (string-blank-p (buffer-substring-no-properties (point-min) start))
+        (setq landing (point))
+        (insert "\n\n"))
+      (insert text)
+      `((:start . ,start)
+        (:end . ,(point))
+        (:landing . ,landing)))))
+
 (cl-defun agent-shell-viewport--show-buffer (&key append override submit no-focus shell-buffer edit)
   "Show a viewport compose buffer for the agent shell.
 
@@ -189,11 +221,10 @@ Returns an alist with insertion details or nil otherwise:
           (setq location (point)))
          ((derived-mode-p 'agent-shell-viewport-edit-mode)
           (unless (string-empty-p text)
-            (save-excursion
-              (goto-char (point-max))
-              (setq insert-start (point))
-              (insert "\n\n" text)
-              (setq insert-end (point)))))
+            (let ((appended (agent-shell-viewport--append-text text)))
+              (setq insert-start (map-elt appended :start)
+                    insert-end (map-elt appended :end)
+                    location (map-elt appended :landing)))))
          (t
           (agent-shell-viewport-edit-mode)
           ;; Transitioned to edit mode. Wipe content.
@@ -203,13 +234,14 @@ Returns an alist with insertion details or nil otherwise:
             (insert (map-elt snapshot :content))
             (goto-char (map-elt snapshot :location))
             (setq agent-shell-viewport--compose-snapshot nil))
-          (save-excursion
-            (goto-char (point-max))
-            (setq insert-start (point))
-            (unless (string-empty-p text)
-              (insert "\n\n" text))
-            (setq insert-end (point)))
-          (setq location (point)))))
+          (if (string-empty-p text)
+              (setq insert-start (point-max)
+                    insert-end (point-max)
+                    location (point))
+            (let ((appended (agent-shell-viewport--append-text text)))
+              (setq insert-start (map-elt appended :start)
+                    insert-end (map-elt appended :end)
+                    location (map-elt appended :landing)))))))
       (agent-shell--display-buffer viewport-buffer)
       ;; A window already showing the buffer keeps its own point, which
       ;; the content wipe above moved to the start.

@@ -11876,7 +11876,8 @@ Returns an alist with insertion details or nil otherwise:
                                    (point-max))
                                (agent-shell--display-buffer shell-buffer)
                                (point-max)))
-               (insert-end nil))
+               (insert-end nil)
+               (landing insert-start))
           (with-current-buffer shell-buffer
             (when (and (shell-maker-busy)
                        (or submit (not (agent-shell--prompt-input-start))))
@@ -11885,14 +11886,25 @@ Returns an alist with insertion details or nil otherwise:
               (save-restriction
                 (goto-char insert-start)
                 (unless submit
-                  (insert "\n\n"))
+                  (insert "\n\n")
+                  ;; Typed input (or earlier context) gets a blank
+                  ;; line of its own to land on, above the new text.
+                  (unless (string-blank-p
+                           (buffer-substring-no-properties
+                            (or (agent-shell--prompt-input-start) insert-start)
+                            insert-start))
+                    (setq landing (point))
+                    (insert "\n\n")))
                 (insert text)
                 (setq insert-end (point))
                 (narrow-to-region insert-start insert-end)
                 ;; TODO: Render prompt markdown?
                 ))
-            (when submit
-              (shell-maker-submit)))
+            (if submit
+                (shell-maker-submit)
+              ;; Land above the inserted text, ready to ask about it.
+              (unless no-focus
+                (goto-char landing))))
           `((:buffer . ,shell-buffer)
             (:start . ,insert-start)
             (:end . ,insert-end)))
