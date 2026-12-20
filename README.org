@@ -1536,7 +1536,9 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-reset-logs                                  | Reset all log buffers.                                                         |
 |                                                       | agent-shell-restart                                     | Clear conversation by restarting the agent shell in the same project.          |
 |                                                       | agent-shell-restore-all-sessions                        | Restore the sessions of shells open when Emacs last exited.                    |
+|                                                       | agent-shell-restore-sessions                            | Restore the sessions saved in FILE by `agent-shell-save-sessions'.             |
 |                                                       | agent-shell-resume-session                              | Resume an existing agent session by SESSION-ID.                                |
+|                                                       | agent-shell-save-sessions                               | Save the restorable sessions of all shells to FILE.                            |
 |                                                       | agent-shell-save-traffic                                | Save agent shell traffic to a .traffic file and reveal it in `dired'.          |
 |                                                       | agent-shell-send-clipboard-image                        | Paste clipboard image and insert it into `agent-shell'.                        |
 |                                                       | agent-shell-send-clipboard-image-to                     | Like `agent-shell-send-clipboard-image' but prompt for which shell to use.     |

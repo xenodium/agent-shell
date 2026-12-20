@@ -6105,7 +6105,7 @@ variable (see makunbound)"))
       (add-hook 'kill-emacs-query-functions
                 #'agent-shell--prompt-queue-confirm-kill-emacs)
       ;; Run early, before other hooks may kill shell buffers.
-      (add-hook 'kill-emacs-hook #'agent-shell--save-sessions -50)
+      (add-hook 'kill-emacs-hook #'agent-shell--save-sessions-on-exit -50)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
       (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
       (add-hook 'buffer-list-update-hook

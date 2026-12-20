@@ -73,7 +73,7 @@ Used means resumed into the shell, or prompted from it."
       (seq-do #'kill-buffer (list loadable resumable unsupported no-session
                                   unprompted resumed-another)))))
 
-(ert-deftest agent-shell--save-sessions-test ()
+(ert-deftest agent-shell--save-sessions-on-exit-test ()
   "Test saving writes restorable sessions, and deletes the file without any."
   (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
          (noninteractive nil)
@@ -85,21 +85,21 @@ Used means resumed into the shell, or prompted from it."
          (shells (list restorable unsupported)))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells)))
-          (agent-shell--save-sessions)
-          (should (equal (agent-shell--read-saved-sessions)
+          (agent-shell--save-sessions-on-exit)
+          (should (equal (agent-shell--read-saved-sessions agent-shell--saved-sessions-file)
                          `(((:identifier . test)
                             (:session-id . "restorable")
                             (:cwd . "/tmp/")
                             (:buffer-name . ,(buffer-name restorable))
                             (:fixed-name . nil)))))
           (setq shells (list unsupported))
-          (agent-shell--save-sessions)
+          (agent-shell--save-sessions-on-exit)
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
       (seq-do #'kill-buffer (list restorable unsupported))
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
 
-(ert-deftest agent-shell--save-sessions-batch-test ()
+(ert-deftest agent-shell--save-sessions-on-exit-batch-test ()
   "Test saving is skipped in batch mode."
   (let ((agent-shell--saved-sessions-file
          (expand-file-name "sessions.eld" (make-temp-file "sessions" t)))
@@ -110,7 +110,7 @@ Used means resumed into the shell, or prompted from it."
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers)
                    (lambda () (list shell))))
-          (agent-shell--save-sessions)
+          (agent-shell--save-sessions-on-exit)
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
       (kill-buffer shell))))
 
@@ -368,6 +368,96 @@ Fixed names are restored as saved, and so is everything under other formats."
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell-save-sessions-test ()
+  "Test saving writes restorable sessions to the given file.
+
+Asks before overwriting, and errors without any session to save."
+  (let* ((file (expand-file-name "saved/sessions.eld" (make-temp-file "sessions" t)))
+         (restorable (agent-shell-session-restore-tests--make-shell
+                      :session-id "restorable" :supports-session-load t
+                      :request-count 1))
+         (unsupported (agent-shell-session-restore-tests--make-shell
+                       :session-id "unsupported" :request-count 1))
+         (shells (list restorable unsupported))
+         (overwrite nil)
+         (prompts nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells))
+                  ((symbol-function 'y-or-n-p)
+                   (lambda (question) (push question prompts) overwrite)))
+          (agent-shell-save-sessions file)
+          (should-not prompts)
+          (should (equal (agent-shell--read-saved-sessions file)
+                         `(((:identifier . test)
+                            (:session-id . "restorable")
+                            (:cwd . "/tmp/")
+                            (:buffer-name . ,(buffer-name restorable))
+                            (:fixed-name . nil)))))
+          ;; Declining to overwrite keeps the file as it was.
+          (setq shells (list restorable restorable))
+          (agent-shell-save-sessions file)
+          (should (equal prompts (list (format "Overwrite %s?"
+                                               (abbreviate-file-name file)))))
+          (should (equal (seq-length (agent-shell--read-saved-sessions file)) 1))
+          (setq overwrite t)
+          (agent-shell-save-sessions file)
+          (should (equal (seq-length (agent-shell--read-saved-sessions file)) 2))
+          (setq shells (list unsupported))
+          (should (equal (cadr (should-error (agent-shell-save-sessions file)
+                                             :type 'user-error))
+                         "No sessions to save"))
+          (should (file-exists-p file)))
+      (seq-do #'kill-buffer (list restorable unsupported))
+      (delete-directory (file-name-directory (directory-file-name
+                                              (file-name-directory file)))
+                        t))))
+
+(ert-deftest agent-shell-restore-sessions-test ()
+  "Test restoring from a file skips open sessions and keeps the file."
+  (let ((file (make-temp-file "sessions" nil ".eld"))
+        (cwd (file-name-as-directory (make-temp-file "cwd" t)))
+        (open (agent-shell-session-restore-tests--make-shell
+               :session-id "open" :supports-session-load t))
+        (agent-shell-agent-configs (list (agent-shell-make-agent-config
+                                          :identifier 'test
+                                          :mode-line-name "Test")))
+        (agent-shell-prefer-viewport-interaction nil)
+        (started nil)
+        (started-buffers nil))
+    (with-temp-file file
+      (prin1 `(((:identifier . test)
+                (:session-id . "free")
+                (:cwd . ,cwd)
+                (:buffer-name . "Free @ proj"))
+               ((:identifier . test)
+                (:session-id . "open")
+                (:cwd . ,cwd)
+                (:buffer-name . "Open @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (&rest _) (error "Should not ask")))
+                  ((symbol-function 'agent-shell-buffers)
+                   (lambda () (cons open started-buffers)))
+                  ((symbol-function 'agent-shell--start)
+                   (lambda (&rest args)
+                     (push (plist-get args :session-id) started)
+                     (car (push (generate-new-buffer (plist-get args :session-id))
+                                started-buffers))))
+                  ((symbol-function 'agent-shell--display-buffer) #'ignore))
+          (should (equal (agent-shell-restore-sessions file) started-buffers))
+          (should (equal started '("free")))
+          (should (file-exists-p file))
+          ;; Restoring again finds every session already open.
+          (cl-letf (((symbol-function 'agent-shell--session-open-p) (lambda (_) t)))
+            (should (equal (cadr (should-error (agent-shell-restore-sessions file)
+                                               :type 'user-error))
+                           (format "No sessions to restore from %s"
+                                   (abbreviate-file-name file))))))
+      (seq-do #'kill-buffer (cons open started-buffers))
+      (delete-directory cwd)
+      (delete-file file))))
 
 (ert-deftest agent-shell--offer-saved-sessions-test ()
   "Test saved sessions are offered only with none open and some saved."
