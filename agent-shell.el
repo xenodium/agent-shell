@@ -11883,33 +11883,33 @@ Returns an alist with insertion details or nil otherwise:
                                (agent-shell--display-buffer shell-buffer)
                                (point-max)))
                (insert-end nil)
-               (landing insert-start))
+               (landing nil))
           (with-current-buffer shell-buffer
             (when (and (shell-maker-busy)
                        (or submit (not (agent-shell--prompt-input-start))))
               (user-error "Busy, try later"))
             (save-excursion
               (save-restriction
-                (goto-char insert-start)
-                (unless submit
-                  (insert "\n\n")
-                  ;; Typed input (or earlier context) gets a blank
-                  ;; line of its own to land on, above the new text.
-                  (unless (string-blank-p
-                           (buffer-substring-no-properties
-                            (or (agent-shell--prompt-input-start) insert-start)
-                            insert-start))
-                    (setq landing (point))
-                    (insert "\n\n")))
-                (insert text)
-                (setq insert-end (point))
+                (if submit
+                    (progn
+                      (goto-char insert-start)
+                      (insert text)
+                      (setq insert-end (point)))
+                  (let ((appended (agent-shell--append-to-input
+                                   :text text
+                                   :input-start (or (agent-shell--prompt-input-start)
+                                                    insert-start)
+                                   :land (not no-focus))))
+                    (setq insert-start (map-elt appended :start)
+                          insert-end (map-elt appended :end)
+                          landing (map-elt appended :landing))))
                 (narrow-to-region insert-start insert-end)
                 ;; TODO: Render prompt markdown?
                 ))
             (if submit
                 (shell-maker-submit)
               ;; Land above the inserted text, ready to ask about it.
-              (unless no-focus
+              (when landing
                 (goto-char landing))))
           `((:buffer . ,shell-buffer)
             (:start . ,insert-start)

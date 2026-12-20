@@ -9758,15 +9758,64 @@ came before."
            '(:input "blah\n\nfirst.el:1\n\n\n\nsecond.el:2"
              :landings (0 18)))))
 
+(ert-deftest agent-shell--insert-to-shell-buffer-back-to-back-test ()
+  "Context sent twice without typing in between stays one blank line apart.
+
+Point stays on the prompt line, above both."
+  (should (equal
+           (agent-shell-tests--with-persistent-prompt-shell
+            (lambda ()
+              (let ((input-start (agent-shell--prompt-input-start)))
+                (cl-letf (((symbol-function 'agent-shell--display-buffer) #'ignore))
+                  (agent-shell--insert-to-shell-buffer :text "first.el:1"
+                                                       :shell-buffer (current-buffer))
+                  (agent-shell--insert-to-shell-buffer :text "second.el:2"
+                                                       :shell-buffer (current-buffer)))
+                (list :input (buffer-substring-no-properties input-start (point-max))
+                      :at-prompt (= (point) input-start)))))
+           '(:input "\n\nfirst.el:1\n\nsecond.el:2" :at-prompt t))))
+
 (ert-deftest agent-shell-viewport--append-text-test ()
-  "Appended text gets a blank line to land on only after existing content."
+  "Appending to the compose buffer keeps its layout newline."
   (with-temp-buffer
-    (insert "\n")
+    (insert (propertize "\n" 'cursor-intangible t))
     (should (equal (agent-shell-viewport--append-text "first.el:1")
                    '((:start . 2) (:end . 14) (:landing . 2))))
     (should (equal (agent-shell-viewport--append-text "second.el:2")
-                   '((:start . 14) (:end . 29) (:landing . 16))))
-    (should (equal (buffer-string) "\n\n\nfirst.el:1\n\n\n\nsecond.el:2"))))
+                   '((:start . 14) (:end . 27) (:landing . 2))))
+    (should (equal (buffer-string) "\n\n\nfirst.el:1\n\nsecond.el:2"))))
+
+(ert-deftest agent-shell--append-to-input-test ()
+  "Appended text sits one blank line below the input, under one landing.
+
+An untouched landing is reused, so context sent back to back stays a
+single blank line apart.  Typing on it earns the next text a landing of
+its own, and trailing blank lines are trimmed either way."
+  (with-temp-buffer
+    (let ((results nil))
+      (push (map-elt (agent-shell--append-to-input :text "a" :input-start 1 :land t)
+                     :landing)
+            results)
+      (push (map-elt (agent-shell--append-to-input :text "b" :input-start 1 :land t)
+                     :landing)
+            results)
+      (push (buffer-string) results)
+      (goto-char 1)
+      (insert "q")
+      (push (map-elt (agent-shell--append-to-input :text "c" :input-start 1 :land t)
+                     :landing)
+            results)
+      (push (buffer-string) results)
+      (goto-char (point-max))
+      (insert "\n\n \n")
+      (push (map-elt (agent-shell--append-to-input :text "d" :input-start 1)
+                     :landing)
+            results)
+      (push (buffer-string) results)
+      (should (equal (seq-reverse results)
+                     '(1 1 "\n\na\n\nb"
+                       10 "q\n\na\n\nb\n\n\n\nc"
+                       nil "q\n\na\n\nb\n\n\n\nc\n\nd"))))))
 
 (ert-deftest agent-shell-submit-leaves-refused-input-untouched-test ()
   "A refused prompt leaves what was typed exactly as it was.

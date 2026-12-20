@@ -43,6 +43,7 @@
 (require 'comint)
 (require 'seq)
 (require 'shell-maker)
+(require 'subr-x)
 (eval-when-compile (require 'cl-lib))
 
 (declare-function agent-shell-chat--busy-frame "agent-shell-chat-mode")
@@ -331,6 +332,64 @@ Callers that might not act at all should use the two separately, so what
 the user typed survives untouched when nothing comes of it."
   (prog1 (agent-shell--prompt-input)
     (agent-shell--clear-prompt-input)))
+
+(cl-defun agent-shell--append-to-input (&key text input-start land)
+  "Return where TEXT went after appending it to the input at INPUT-START.
+
+Blank lines trailing the input are trimmed first, so TEXT always sits a
+single blank line below what came before.
+
+LAND, when non-nil, keeps a line above TEXT for point to land on, so a
+question about it can be typed there: the blank line point is already on
+above earlier text, when it hasn't been typed on yet, or else a new
+blank line above TEXT (INPUT-START itself while the input is empty).
+
+For example, with input \"blah\" and LAND, appending \"foo.el:1\" leaves
+
+  blah
+
+  <landing>
+
+  foo.el:1
+
+and appending \"bar.el:2\" next, without typing on <landing>, leaves
+
+  blah
+
+  <landing>
+
+  foo.el:1
+
+  bar.el:2
+
+Returns, with LANDING nil unless LAND:
+
+  ((:start . START)
+   (:end . END)
+   (:landing . LANDING))"
+  (let ((landing (when (and land
+                            (>= (point) input-start)
+                            (string-blank-p (buffer-substring-no-properties
+                                             (max (line-beginning-position) input-start)
+                                             (line-end-position)))
+                            (not (string-blank-p (buffer-substring-no-properties
+                                                  (point) (point-max)))))
+                   (point))))
+    (save-excursion
+      (goto-char (point-max))
+      (skip-chars-backward " \t\n" input-start)
+      (delete-region (point) (point-max))
+      (let ((start (point)))
+        (insert "\n\n")
+        (when (and land (not landing))
+          (if (string-blank-p (buffer-substring-no-properties input-start start))
+              (setq landing start)
+            (setq landing (point))
+            (insert "\n\n")))
+        (insert text)
+        `((:start . ,start)
+          (:end . ,(point))
+          (:landing . ,landing))))))
 
 (defun agent-shell--point-in-live-input-p ()
   "Non-nil when point sits in the live prompt's input area.

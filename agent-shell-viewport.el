@@ -37,6 +37,7 @@
 (require 'agent-shell-dnd)
 (require 'agent-shell-list-edit)
 (require 'agent-shell-markdown)
+(require 'agent-shell-prompt)
 (require 'agent-shell-faces)
 (require 'shell-maker)
 (require 'transient)
@@ -121,34 +122,16 @@ restored while the peeked interaction is the same one.")
 (defun agent-shell-viewport--append-text (text)
   "Return where TEXT went after appending it to the compose buffer.
 
-TEXT is separated from any existing content by a blank line.  When
-there is content already, a blank line of its own is added above TEXT
-to land on, so a question about TEXT can be typed there.
-
-For example, appending \"foo.el:1\" to \"bar.el:2\" leaves
-
-  bar.el:2
-
-  <landing>
-
-  foo.el:1
-
-and returns
-
-  ((:start . START)
-   (:end . END)
-   (:landing . LANDING))"
-  (save-excursion
-    (let ((start (goto-char (point-max)))
-          (landing (point-max)))
-      (insert "\n\n")
-      (unless (string-blank-p (buffer-substring-no-properties (point-min) start))
-        (setq landing (point))
-        (insert "\n\n"))
-      (insert text)
-      `((:start . ,start)
-        (:end . ,(point))
-        (:landing . ,landing)))))
+As `agent-shell--append-to-input' does, keeping a line above TEXT to
+land on.  The compose input starts after any cursor-intangible layout
+text (e.g. the newline inserted by `agent-shell-viewport--initialize')."
+  (agent-shell--append-to-input
+   :text text
+   :input-start (if (get-text-property (point-min) 'cursor-intangible)
+                    (or (next-single-property-change (point-min) 'cursor-intangible)
+                        (point-max))
+                  (point-min))
+   :land t))
 
 (cl-defun agent-shell-viewport--show-buffer (&key append override submit no-focus shell-buffer edit)
   "Show a viewport compose buffer for the agent shell.
