@@ -4,10 +4,10 @@
 
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
-;; Version: 1.0.10
+;; Version: 1.1.1
 ;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.3") (acp "0.21.1"))
 
-(defconst agent-shell--version "1.0.10")
+(defconst agent-shell--version "1.1.1")
 
 ;; Minimum dependency versions, as declared in the `Package-Requires'
 ;; header above.  Package managers that resolve versions enforce the
