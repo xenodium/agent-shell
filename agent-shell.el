@@ -4782,7 +4782,7 @@ function before returning."
       (dolist (mode disabled)
         (funcall mode 1)))))
 
-(defun agent-shell--unchanged-lengths (destination-buffer replacement-buffer)
+(cl-defun agent-shell--unchanged-lengths (&key destination-buffer replacement-buffer)
   "Return lengths of the text shared at the start and end of both buffers.
 
 Return an alist with :prefix and :suffix lengths, or nil when the
@@ -4817,7 +4817,7 @@ For example, \"say hello world\" and \"say hi world\" return
         (list (cons :prefix prefix)
               (cons :suffix suffix))))))
 
-(defun agent-shell--replace-file-buffer-contents (replacement-buffer max-secs)
+(cl-defun agent-shell--replace-file-buffer-contents (&key replacement-buffer max-secs)
   "Replace the current buffer's text with that of REPLACEMENT-BUFFER.
 
 Stop diffing after MAX-SECS and replace the changed text wholesale.
@@ -4831,7 +4831,8 @@ buffer."
         (replace-buffer-contents replacement-buffer max-secs))
     (when-let* ((destination-buffer (current-buffer))
                 (unchanged (agent-shell--unchanged-lengths
-                            destination-buffer replacement-buffer)))
+                            :destination-buffer destination-buffer
+                            :replacement-buffer replacement-buffer)))
       ;; On timeout Emacs 31 uses the replacement buffer's accessible text.
       (with-current-buffer replacement-buffer
         (save-restriction
@@ -4867,7 +4868,9 @@ buffer."
                 (agent-shell--call-with-inhibited-minor-modes
                  agent-shell-write-inhibit-minor-modes
                  (lambda ()
-                   (agent-shell--replace-file-buffer-contents content-buffer 1.0)))
+                   (agent-shell--replace-file-buffer-contents
+                    :replacement-buffer content-buffer
+                    :max-secs 1.0)))
                 (basic-save-buffer)))))
         (agent-shell--emit-event
          :event 'file-write

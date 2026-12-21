@@ -12963,7 +12963,8 @@ at or after point, which puts diagnostics from other lines at point."
           (with-temp-buffer
             (insert (nth 1 case))
             (should (equal (agent-shell--unchanged-lengths
-                            destination-buffer (current-buffer))
+                            :destination-buffer destination-buffer
+                            :replacement-buffer (current-buffer))
                            (nth 2 case)))))))))
 
 (ert-deftest agent-shell--replace-file-buffer-contents-change-range-test ()
@@ -12981,7 +12982,9 @@ at or after point, which puts diagnostics from other lines at point."
         (insert "hello brave world")
         (let ((replacement-buffer (current-buffer)))
           (with-current-buffer destination-buffer
-            (agent-shell--replace-file-buffer-contents replacement-buffer 1.0)
+            (agent-shell--replace-file-buffer-contents
+             :replacement-buffer replacement-buffer
+             :max-secs 1.0)
             (should (equal (buffer-string) "hello brave world"))
             (should changes)
             (should (seq-every-p (lambda (change)
@@ -13014,7 +13017,8 @@ Change hooks still see the whole, unnarrowed buffer."
           (let ((replacement-buffer (current-buffer)))
             (with-current-buffer destination-buffer
               (should-not (agent-shell--replace-file-buffer-contents
-                           replacement-buffer 0.000001))
+                           :replacement-buffer replacement-buffer
+                           :max-secs 0.000001))
               (should hook-ran)
               (should (equal (buffer-string) new))
               (should (= (marker-position prefix-marker) 2))
