@@ -4776,6 +4776,49 @@ function before returning."
       (dolist (mode disabled)
         (funcall mode 1)))))
 
+(cl-defun agent-shell--common-suffix-length (&key target-end source source-end limit)
+  "Return the number of matching characters before TARGET-END and SOURCE-END.
+Compare the current buffer with SOURCE, up to LIMIT characters."
+  (let ((matched 0)
+        (case-fold-search nil))
+    (while (< matched limit)
+      (let ((candidate (/ (+ matched limit 1) 2)))
+        (if (zerop (compare-buffer-substrings
+                    nil (- target-end candidate) (- target-end matched)
+                    source (- source-end candidate) (- source-end matched)))
+            (setq matched candidate)
+          (setq limit (1- candidate)))))
+    matched))
+
+(defun agent-shell--replace-file-buffer-contents (source max-secs)
+  "Replace the current buffer from SOURCE, limiting the diff to MAX-SECS."
+  (if (< emacs-major-version 31)
+      (with-suppressed-warnings ((obsolete replace-buffer-contents))
+        (replace-buffer-contents source max-secs))
+    (let* ((target (current-buffer))
+           (target-start (point-min))
+           (target-end (point-max))
+           (source-start (with-current-buffer source (point-min)))
+           (source-end (with-current-buffer source (point-max)))
+           (comparison (let ((case-fold-search nil))
+                         (compare-buffer-substrings
+                          nil target-start target-end source source-start source-end))))
+      (unless (zerop comparison)
+        (let* ((prefix-length (1- (abs comparison)))
+               (suffix-length
+                (agent-shell--common-suffix-length
+                 :target-end target-end :source source :source-end source-end
+                 :limit (- (min (- target-end target-start) (- source-end source-start))
+                           prefix-length))))
+          ;; On timeout Emacs 31 uses the source buffer's accessible text.
+          (with-current-buffer source
+            (save-restriction
+              (narrow-to-region (+ source-start prefix-length) (- source-end suffix-length))
+              (with-current-buffer target
+                (replace-region-contents (+ target-start prefix-length)
+                                         (- target-end suffix-length)
+                                         source max-secs)))))))))
+
 (cl-defun agent-shell--on-fs-write-text-file-request (&key state acp-request)
   "Handle fs/write_text_file ACP-REQUEST with STATE."
   (condition-case err
@@ -4801,7 +4844,7 @@ function before returning."
                 (agent-shell--call-with-inhibited-minor-modes
                  agent-shell-write-inhibit-minor-modes
                  (lambda ()
-                   (replace-buffer-contents content-buffer 1.0)))
+                   (agent-shell--replace-file-buffer-contents content-buffer 1.0)))
                 (basic-save-buffer)))))
         (agent-shell--emit-event
          :event 'file-write
