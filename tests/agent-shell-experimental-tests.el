@@ -67,6 +67,15 @@ anything the user has typed and not submitted."
                            (agent-shell-experimental-tests--push
                             "A previous turn's output\n"))))
 
+(ert-deftest agent-shell-experimental-declined-steer-added-to-input-history-test ()
+  "A declined steer lands in the input history so it can be recalled."
+  (with-temp-buffer
+    (comint-mode)
+    (agent-shell-experimental--add-to-input-history
+     (propertize "keep going" 'face 'bold))
+    (should (equal (ring-ref comint-input-ring 0) "keep going"))
+    (should-not (text-properties-at 0 (ring-ref comint-input-ring 0)))))
+
 (provide 'agent-shell-experimental-tests)
 
 ;;; agent-shell-experimental-tests.el ends here

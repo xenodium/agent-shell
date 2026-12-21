@@ -68,6 +68,7 @@
 (defvar agent-shell-show-busy-indicator)
 (defvar agent-shell--transcript-file)
 (defvar shell-maker--busy)
+(defvar comint-input-ring)
 
 (cl-defun agent-shell-experimental--on-session-push-request (&key state acp-request)
   "Handle an incoming session/push ACP-REQUEST with STATE.
@@ -264,6 +265,7 @@ asked for it."
                     :above-last-prompt (not (agent-shell--active-requests-p
                                              (agent-shell--state))))
                    (map-put! (agent-shell--state) :last-entry-type "steering_declined")
+                   (agent-shell-experimental--add-to-input-history prompt)
                    ;; Interrupted so the agent does not carry on for a long
                    ;; while in a direction the user believes they already
                    ;; corrected.  A declined steer does not say whether
@@ -325,11 +327,21 @@ asked for it."
            :above-last-prompt (not (agent-shell--active-requests-p
                                     (agent-shell--state))))
           (map-put! (agent-shell--state) :last-entry-type "steering_declined")
+          (agent-shell-experimental--add-to-input-history prompt)
           ;; Interrupted so the agent does not carry on for hours in a
           ;; direction the user believes they already corrected.  A declined
           ;; steer does not say whether continuing is harmless, and the cost
           ;; of guessing wrong is far higher one way than the other.
           (agent-shell-interrupt t)))))))
+
+(defun agent-shell-experimental--add-to-input-history (prompt)
+  "Add PROMPT to the shell's input history.
+
+A declined steer is never submitted, so without this the user would
+have to retype it rather than recall it with \\[comint-previous-input]."
+  (when (and (ring-p comint-input-ring)
+             (stringp prompt))
+    (ring-insert comint-input-ring (substring-no-properties prompt))))
 
 (cl-defun agent-shell-experimental--render-steered-prompt (&key state prompt)
   "Render PROMPT into STATE's shell as the user prompt it is.
