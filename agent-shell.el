@@ -4782,48 +4782,65 @@ function before returning."
       (dolist (mode disabled)
         (funcall mode 1)))))
 
-(cl-defun agent-shell--common-suffix-length (&key target-end source source-end limit)
-  "Return the number of matching characters before TARGET-END and SOURCE-END.
-Compare the current buffer with SOURCE, up to LIMIT characters."
-  (let ((matched 0)
-        (case-fold-search nil))
-    (while (< matched limit)
-      (let ((candidate (/ (+ matched limit 1) 2)))
-        (if (zerop (compare-buffer-substrings
-                    nil (- target-end candidate) (- target-end matched)
-                    source (- source-end candidate) (- source-end matched)))
-            (setq matched candidate)
-          (setq limit (1- candidate)))))
-    matched))
+(defun agent-shell--unchanged-lengths (destination-buffer replacement-buffer)
+  "Return lengths of the text shared at the start and end of both buffers.
 
-(defun agent-shell--replace-file-buffer-contents (source max-secs)
-  "Replace the current buffer from SOURCE, limiting the diff to MAX-SECS."
+Return an alist with :prefix and :suffix lengths, or nil when the
+accessible text of DESTINATION-BUFFER and REPLACEMENT-BUFFER is
+identical.  The suffix never overlaps the prefix.
+
+For example, \"say hello world\" and \"say hi world\" return
+
+  ((:prefix . 5) (:suffix . 6))"
+  (let* ((case-fold-search nil)
+         (destination-start (with-current-buffer destination-buffer (point-min)))
+         (destination-end (with-current-buffer destination-buffer (point-max)))
+         (replacement-start (with-current-buffer replacement-buffer (point-min)))
+         (replacement-end (with-current-buffer replacement-buffer (point-max)))
+         (comparison (compare-buffer-substrings
+                      destination-buffer destination-start destination-end
+                      replacement-buffer replacement-start replacement-end)))
+    (unless (zerop comparison)
+      (let* ((prefix (1- (abs comparison)))
+             (suffix 0)
+             (upper (- (min (- destination-end destination-start)
+                            (- replacement-end replacement-start))
+                       prefix)))
+        ;; Binary search: if a suffix matches, every shorter one does too.
+        (while (< suffix upper)
+          (let ((candidate (/ (+ suffix upper 1) 2)))
+            (if (zerop (compare-buffer-substrings
+                        destination-buffer (- destination-end candidate) (- destination-end suffix)
+                        replacement-buffer (- replacement-end candidate) (- replacement-end suffix)))
+                (setq suffix candidate)
+              (setq upper (1- candidate)))))
+        (list (cons :prefix prefix)
+              (cons :suffix suffix))))))
+
+(defun agent-shell--replace-file-buffer-contents (replacement-buffer max-secs)
+  "Replace the current buffer's text with that of REPLACEMENT-BUFFER.
+
+Stop diffing after MAX-SECS and replace the changed text wholesale.
+
+On Emacs 31 and later, only the text between the unchanged start and
+end of both buffers is replaced, so change hooks see the edited region
+rather than the whole buffer.  Earlier versions replace the whole
+buffer."
   (if (< emacs-major-version 31)
       (with-suppressed-warnings ((obsolete replace-buffer-contents))
-        (replace-buffer-contents source max-secs))
-    (let* ((target (current-buffer))
-           (target-start (point-min))
-           (target-end (point-max))
-           (source-start (with-current-buffer source (point-min)))
-           (source-end (with-current-buffer source (point-max)))
-           (comparison (let ((case-fold-search nil))
-                         (compare-buffer-substrings
-                          nil target-start target-end source source-start source-end))))
-      (unless (zerop comparison)
-        (let* ((prefix-length (1- (abs comparison)))
-               (suffix-length
-                (agent-shell--common-suffix-length
-                 :target-end target-end :source source :source-end source-end
-                 :limit (- (min (- target-end target-start) (- source-end source-start))
-                           prefix-length))))
-          ;; On timeout Emacs 31 uses the source buffer's accessible text.
-          (with-current-buffer source
-            (save-restriction
-              (narrow-to-region (+ source-start prefix-length) (- source-end suffix-length))
-              (with-current-buffer target
-                (replace-region-contents (+ target-start prefix-length)
-                                         (- target-end suffix-length)
-                                         source max-secs)))))))))
+        (replace-buffer-contents replacement-buffer max-secs))
+    (when-let* ((destination-buffer (current-buffer))
+                (unchanged (agent-shell--unchanged-lengths
+                            destination-buffer replacement-buffer)))
+      ;; On timeout Emacs 31 uses the replacement buffer's accessible text.
+      (with-current-buffer replacement-buffer
+        (save-restriction
+          (narrow-to-region (+ (point-min) (map-elt unchanged :prefix))
+                            (- (point-max) (map-elt unchanged :suffix)))
+          (with-current-buffer destination-buffer
+            (replace-region-contents (+ (point-min) (map-elt unchanged :prefix))
+                                     (- (point-max) (map-elt unchanged :suffix))
+                                     replacement-buffer max-secs)))))))
 
 (cl-defun agent-shell--on-fs-write-text-file-request (&key state acp-request)
   "Handle fs/write_text_file ACP-REQUEST with STATE."

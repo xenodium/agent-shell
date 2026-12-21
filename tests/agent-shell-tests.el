@@ -10,34 +10,6 @@
   (file-name-directory (or load-file-name buffer-file-name))
   "Directory holding this test file.")
 
-(ert-deftest agent-shell-write-preserves-unchanged-text-on-timeout ()
-  (skip-unless (>= emacs-major-version 31))
-  (let ((old (concat "préfixe " (make-string 200000 ?A) " suffixe"))
-        (new (concat "préfixe " (make-string 200001 ?a) " suffixe")))
-    (with-temp-buffer
-      (insert old)
-      (let ((target (current-buffer))
-            (prefix-marker (copy-marker 2))
-            (suffix-marker (copy-marker (1- (point-max))))
-            (case-fold-search t)
-            hook-ran)
-        (add-hook 'before-change-functions
-                  (lambda (_beg _end)
-                    (setq hook-ran t)
-                    (should case-fold-search)
-                    (should (= (point-min) 1))
-                    (should (= (point-max) (1+ (length old)))))
-                  nil t)
-        (with-temp-buffer
-          (insert new)
-          (let ((source (current-buffer)))
-            (with-current-buffer target
-              (should-not (agent-shell--replace-file-buffer-contents source 0.000001))
-              (should hook-ran)
-              (should (equal (buffer-string) new))
-              (should (= (marker-position prefix-marker) 2))
-              (should (= (marker-position suffix-marker) (1- (point-max)))))))))))
-
 (ert-deftest agent-shell-make-environment-variables-test ()
   "Test `agent-shell-make-environment-variables' function."
   ;; Test basic key-value pairs
@@ -12969,6 +12941,84 @@ at or after point, which puts diagnostics from other lines at point."
       (with-temp-buffer
         (agent-shell-quick-prompt-yank)
         (should (equal (buffer-string) "killed text"))))))
+
+(ert-deftest agent-shell--unchanged-lengths-test ()
+  "Test `agent-shell--unchanged-lengths' function."
+  (let ((case-fold-search t))
+    (dolist (case '(("abc" "abc" nil)
+                    ("abc" "abcd" ((:prefix . 3) (:suffix . 0)))
+                    ("abcd" "abc" ((:prefix . 3) (:suffix . 0)))
+                    ("" "x" ((:prefix . 0) (:suffix . 0)))
+                    ("x" "" ((:prefix . 0) (:suffix . 0)))
+                    ("aXa" "aYa" ((:prefix . 1) (:suffix . 1)))
+                    ("aaa" "aaaa" ((:prefix . 3) (:suffix . 0)))
+                    ("Abc" "abc" ((:prefix . 0) (:suffix . 2)))
+                    ("héllo" "hallo" ((:prefix . 1) (:suffix . 3)))
+                    ("say hello world" "say hi world" ((:prefix . 5) (:suffix . 6)))
+                    ;; Suffix stops short of overlapping the prefix.
+                    ("hello world" "hello brave world" ((:prefix . 6) (:suffix . 5)))))
+      (with-temp-buffer
+        (insert (nth 0 case))
+        (let ((destination-buffer (current-buffer)))
+          (with-temp-buffer
+            (insert (nth 1 case))
+            (should (equal (agent-shell--unchanged-lengths
+                            destination-buffer (current-buffer))
+                           (nth 2 case)))))))))
+
+(ert-deftest agent-shell--replace-file-buffer-contents-change-range-test ()
+  "Test change hooks see only the edited region."
+  (skip-unless (>= emacs-major-version 31))
+  (with-temp-buffer
+    (insert "hello world")
+    (let ((destination-buffer (current-buffer))
+          (changes))
+      (add-hook 'after-change-functions
+                (lambda (beg end _length)
+                  (push (cons beg end) changes))
+                nil t)
+      (with-temp-buffer
+        (insert "hello brave world")
+        (let ((replacement-buffer (current-buffer)))
+          (with-current-buffer destination-buffer
+            (agent-shell--replace-file-buffer-contents replacement-buffer 1.0)
+            (should (equal (buffer-string) "hello brave world"))
+            (should changes)
+            (should (seq-every-p (lambda (change)
+                                   (and (>= (car change) 7)
+                                        (<= (cdr change) 13)))
+                                 changes))))))))
+
+(ert-deftest agent-shell--replace-file-buffer-contents-timeout-test ()
+  "Test a timed out replacement keeps markers in unchanged text.
+Change hooks still see the whole, unnarrowed buffer."
+  (skip-unless (>= emacs-major-version 31))
+  (let ((old (concat "préfixe " (make-string 200000 ?A) " suffixe"))
+        (new (concat "préfixe " (make-string 200001 ?a) " suffixe")))
+    (with-temp-buffer
+      (insert old)
+      (let ((destination-buffer (current-buffer))
+            (prefix-marker (copy-marker 2))
+            (suffix-marker (copy-marker (1- (point-max))))
+            (case-fold-search t)
+            (hook-ran))
+        (add-hook 'before-change-functions
+                  (lambda (_beg _end)
+                    (setq hook-ran t)
+                    (should case-fold-search)
+                    (should (= (point-min) 1))
+                    (should (= (point-max) (1+ (length old)))))
+                  nil t)
+        (with-temp-buffer
+          (insert new)
+          (let ((replacement-buffer (current-buffer)))
+            (with-current-buffer destination-buffer
+              (should-not (agent-shell--replace-file-buffer-contents
+                           replacement-buffer 0.000001))
+              (should hook-ran)
+              (should (equal (buffer-string) new))
+              (should (= (marker-position prefix-marker) 2))
+              (should (= (marker-position suffix-marker) (1- (point-max)))))))))))
 
 (provide 'agent-shell-tests)
 ;;; agent-shell-tests.el ends here
