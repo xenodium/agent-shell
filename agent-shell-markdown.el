@@ -6813,7 +6813,7 @@ wide, `document' returns 200 and `default' returns 400."
 (defun agent-shell-markdown--boxed-image-p (position)
   "Return non-nil when the image at POSITION is sized to fit a square.
 That's a document preview whose markup asks for no width of its own
-(see `agent-shell-markdown-document-max-size'), however it has been
+\(see `agent-shell-markdown-document-max-size'), however it has been
 scaled since."
   (and (get-text-property position 'agent-shell-markdown-image-document)
        (not (map-elt (agent-shell-markdown--image-source-attributes position)
