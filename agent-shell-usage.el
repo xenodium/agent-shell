@@ -181,19 +181,17 @@ a more polished presentation method."
                               (agent-shell--usage-with-quota agent-shell--state))))
 
 (defun agent-shell-usage-multiline-format (usage)
-  "Return USAGE as a table of the session, then plan limits.
+  "Return USAGE as a table of percentages, then money.
 
-Either part is left out without data (see
-`agent-shell--usage-sections').
+Rows without data are left out (see `agent-shell--usage-groups').
 
 For example:
 
-                context      cost
-  Session         24.4%     $8.90
+  Context       27.4% ██░░░░░░
+  5-hour limit     2% ░░░░░░░░   Wed 02:20
+  Weekly limit    16% █░░░░░░░   Wed 10:00
 
-                   used    resets
-  5-hour limit       2%   Wed 02:20
-  Weekly limit      16%   Wed 10:00
+  Cost          $8.90
 
   Extra usage   Disabled by your organization"
   (agent-shell--format-usage usage t))
@@ -238,18 +236,17 @@ only the most used plan limit.
 
 For example, multiline:
 
-                context      cost
-  Session         24.4%     $8.90
+  Context       27.4% ██░░░░░░
+  5-hour limit     2% ░░░░░░░░   Wed 02:20
+  Weekly limit    16% █░░░░░░░   Wed 10:00
 
-                   used    resets
-  5-hour limit       2%   Wed 02:20
-  Weekly limit      16%   Wed 10:00
+  Cost          $8.90
 
 and one line:
 
-  Context: 24.4% (244k/1m) Cost: $8.90 Weekly limit: 16%"
+  Context: 27.4% (274k/1m) Cost: $8.90 Weekly limit: 16%"
   (if multiline
-      (agent-shell--format-usage-table (agent-shell--usage-sections usage))
+      (agent-shell--format-usage-table (agent-shell--usage-groups usage))
     (mapconcat (lambda (row)
                  (concat (propertize (concat (car row) ":")
                                      'face 'agent-shell-secondary
@@ -269,10 +266,10 @@ and one line:
   "Return USAGE's context and most used plan limit as labeled bars, or nil.
 
 Each part shows only with data.  Labels are in
-`agent-shell-section-heading', and values in `agent-shell-secondary'
-unless they need attention: context from 60% used (see
-`agent-shell--context-usage-face') and the plan limit by its status (see
-`agent-shell--quota-headline').
+`agent-shell-section-heading', and values as
+`agent-shell--format-usage-percent' faces them: context flagged from
+60% used (see `agent-shell--context-usage-face'), and the plan limit
+by its status (see `agent-shell--quota-headline').
 
 For example:
 
@@ -283,13 +280,10 @@ For example:
                                                        'face 'agent-shell-section-heading
                                                        'font-lock-face 'agent-shell-section-heading)
                                            " "
-                                           (propertize (format "%.1f%% %s"
-                                                               percent
-                                                               (agent-shell--usage-bar percent))
-                                                       'face (or (agent-shell--usage-context-face percent)
-                                                                 'agent-shell-secondary)
-                                                       'font-lock-face (or (agent-shell--usage-context-face percent)
-                                                                           'agent-shell-secondary))))
+                                           (agent-shell--format-usage-percent
+                                            percent
+                                            (format "%.1f%%" percent)
+                                            (agent-shell--usage-context-face percent))))
                                  (agent-shell--quota-headline (map-elt usage :quota))))))
     (string-join parts " ")))
 
@@ -497,9 +491,9 @@ returns the weekly limit's meter."
 (defun agent-shell--quota-headline (quota)
   "Return QUOTA's most used limit as its name, percentage and bar, or nil.
 
-The name is in `agent-shell-section-heading'.  The percentage and bar
-are in `agent-shell-secondary', or the meter's status face when it
-needs attention (see `agent-shell--quota-top-meter' for which meter).
+The name is in `agent-shell-section-heading', and the percentage and
+bar as `agent-shell--format-usage-percent' faces them, flagged by the
+meter's status (see `agent-shell--quota-top-meter' for which meter).
 
 For example, with the weekly limit 82% used and in warning, returns
 \"Weekly limit: 82% ███████░\" with \"82% ███████░\" in
@@ -509,29 +503,43 @@ For example, with the weekly limit 82% used and in warning, returns
                         'face 'agent-shell-section-heading
                         'font-lock-face 'agent-shell-section-heading)
             " "
-            (propertize (format "%d%% %s"
-                                (round (map-elt meter :used-percent))
-                                (agent-shell--usage-bar (map-elt meter :used-percent)))
-                        'face (or (agent-shell--quota-status-face (map-elt meter :status))
-                                  'agent-shell-secondary)
-                        'font-lock-face (or (agent-shell--quota-status-face (map-elt meter :status))
-                                            'agent-shell-secondary)))))
+            (agent-shell--format-usage-percent
+             (map-elt meter :used-percent)
+             (format "%d%%" (round (map-elt meter :used-percent)))
+             (agent-shell--quota-status-face (map-elt meter :status))))))
+
+(defun agent-shell--format-usage-percent (percent text face)
+  "Return TEXT, PERCENT formatted, followed by PERCENT's bar.
+
+TEXT is in FACE, or `default'.  The bar is in FACE, or
+`agent-shell-secondary', so the number stands out over its bar unless
+FACE flags the whole cell.
+
+For example, 16 with \"16%\" and no FACE returns \"16% █░░░░░░░\", with
+\"16%\" in `default' and the bar in `agent-shell-secondary'."
+  (concat (propertize text
+                      'face (or face 'default)
+                      'font-lock-face (or face 'default))
+          " "
+          (propertize (agent-shell--usage-bar percent)
+                      'face (or face 'agent-shell-secondary)
+                      'font-lock-face (or face 'agent-shell-secondary))))
 
 (defun agent-shell--format-quota-used (meter)
-  "Return METER's used percentage, or nil without one.
+  "Return METER's used percentage and bar, or nil without a percentage.
 
 Flagged with ⚠ in the status face unless the status is ok, with the
-status as `help-echo'.
+status as `help-echo' (see `agent-shell--format-usage-percent').
 
-For example, 82 in warning returns \"⚠ 82%\" in `agent-shell-warning',
-and 55 that is ok returns \"55%\"."
+For example, 82 in warning returns \"⚠ 82% ███████░\" in
+`agent-shell-warning', and 2 that is ok returns \"2% ░░░░░░░░\"."
   (when-let* ((percent (map-elt meter :used-percent)))
     (if-let* ((face (agent-shell--quota-status-face (map-elt meter :status))))
-        (propertize (format "⚠ %d%%" (round percent))
-                    'face face
-                    'font-lock-face face
+        (propertize (agent-shell--format-usage-percent
+                     percent (format "⚠ %d%%" (round percent)) face)
                     'help-echo (map-elt meter :status))
-      (format "%d%%" (round percent)))))
+      (agent-shell--format-usage-percent
+       percent (format "%d%%" (round percent)) nil))))
 
 (defun agent-shell--format-quota-reset (time &optional now)
   "Return TIME, when a quota meter resets, as briefly as it reads clearly.
@@ -569,126 +577,117 @@ For example, 118.73 of 200 USD returns \"$118.73 of $200\", and 30 of
       ('nil (format "%s of %s" used limit))
       (unit (format "%s of %s %s" used limit unit)))))
 
-(defun agent-shell--usage-sections (usage &optional now)
-  "Return USAGE as sections for `agent-shell--format-usage-table'.
+(defun agent-shell--usage-groups (usage &optional now)
+  "Return USAGE as groups of rows for `agent-shell--format-usage-table'.
 
-The session (context and cost) comes first, then plan limits, then
-spend and unavailable pools.  Sections without data are left out, and
-so are meters without a percentage, spend or description.  NOW is
-passed to `agent-shell--format-quota-reset'.
+Percentages come first: context, then plan limits.  Money and
+unavailable pools follow: cost, then spend and described pools.  Groups
+and rows without data are left out, as are meters without a percentage,
+spend or description.  NOW is passed to `agent-shell--format-quota-reset'.
 
-For example, with 24.4% of the context used, $8.90 spent and the
+For example, with 27.4% of the context used, $8.90 spent and the
 weekly limit 16% used, returns:
 
-  (((:columns \"context\" \"cost\")
-    (:rows ((:name . \"Session\") (:value . \"24.4%\")
-            (:detail . \"$8.90\") (:extra))))
-   ((:columns \"used\" \"resets\")
-    (:rows ((:name . \"Weekly limit\") (:value . \"16%\")
-            (:detail . \"Wed 10:00\") (:extra)))))"
-  (let ((context (when-let* ((percent (agent-shell--usage-context-percent usage)))
-                   (format "%.1f%%" percent)))
-        (cost (when (> (or (map-elt usage :cost-amount) 0) 0)
-                (agent-shell--format-cost usage)))
-        (limits (seq-filter (lambda (meter)
-                              (and (map-elt meter :used-percent)
-                                   (not (map-elt meter :limit))))
-                            (map-elt usage :quota)))
-        (others (seq-filter (lambda (meter)
-                              (or (map-elt meter :limit)
-                                  (map-elt meter :description)))
-                            (map-elt usage :quota)))
-        (meter-row (lambda (meter)
+  ((((:name . \"Context\") (:value . \"27.4% ██░░░░░░\")
+     (:detail) (:extra))
+    ((:name . \"Weekly limit\") (:value . \"16% █░░░░░░░\")
+     (:detail . \"Wed 10:00\") (:extra)))
+   (((:name . \"Cost\") (:value) (:detail) (:extra . \"$8.90\"))))"
+  (let ((meter-row (lambda (meter)
                      (list (cons :name (map-elt meter :name))
                            (cons :value (agent-shell--format-quota-used meter))
                            (cons :detail (when-let* ((time (map-elt meter :resets-at)))
                                            (agent-shell--format-quota-reset time now)))
-                           (cons :extra (or (agent-shell--format-quota-spend meter)
-                                            (map-elt meter :description)))))))
-    (delq nil
-          (list (when (or context cost)
-                  (list (cons :columns (list "context" (when cost "cost")))
-                        (cons :rows (list (list (cons :name "Session")
-                                                (cons :value context)
-                                                (cons :detail cost)
-                                                (cons :extra nil))))))
-                (when limits
-                  (list (cons :columns (list "used" "resets"))
-                        (cons :rows (seq-map meter-row limits))))
-                (when others
-                  (list (cons :columns nil)
-                        (cons :rows (seq-map meter-row others))))))))
+                           (cons :extra (if-let* ((spend (agent-shell--format-quota-spend meter)))
+                                            (propertize spend
+                                                        'face 'default
+                                                        'font-lock-face 'default)
+                                          (map-elt meter :description)))))))
+    (seq-remove
+     #'seq-empty-p
+     (list (append
+            (when-let* ((percent (agent-shell--usage-context-percent usage)))
+              (list (list (cons :name "Context")
+                          (cons :value (agent-shell--format-usage-percent
+                                        percent
+                                        (format "%.1f%%" percent)
+                                        (agent-shell--usage-context-face percent)))
+                          (cons :detail nil)
+                          (cons :extra nil))))
+            (seq-map meter-row
+                     (seq-filter (lambda (meter)
+                                   (and (map-elt meter :used-percent)
+                                        (not (map-elt meter :limit))))
+                                 (map-elt usage :quota))))
+           (append
+            (when (> (or (map-elt usage :cost-amount) 0) 0)
+              (list (list (cons :name "Cost")
+                          (cons :value nil)
+                          (cons :detail nil)
+                          (cons :extra (propertize (agent-shell--format-cost usage)
+                                                   'face 'default
+                                                   'font-lock-face 'default)))))
+            (seq-map meter-row
+                     (seq-filter (lambda (meter)
+                                   (or (map-elt meter :limit)
+                                       (map-elt meter :description)))
+                                 (map-elt usage :quota))))))))
 
-(defun agent-shell--format-usage-table (sections)
-  "Return SECTIONS laid out on one grid, a blank line apart, or \"\".
+(defun agent-shell--format-usage-table (groups)
+  "Return GROUPS of rows laid out on one grid, a blank line apart, or \"\".
 
-SECTIONS is a list of alists with :columns, the titles over values and
-details (either may be nil), and :rows, alists with :name, :value,
-:detail and :extra strings (any may be nil).  Names align left, values
-and details align right, and :extra trails the row.  All sections share
-column widths, so values line up from one section to the next.  A row
-with neither value nor detail shows its :extra right after the name.
+Rows are alists with :name, :value, :detail and :extra strings (any may
+be nil).  Names align left, values and details align right, and :extra
+trails the row.  All groups share column widths.  A row with neither
+value nor detail shows its :extra right after the name.  Cells without
+a face of their own (names and reset times) are in
+`agent-shell-secondary', leaving the faces rows set, such as `default'
+for amounts and a status face for a limit in warning.
 
 For example:
 
-                context        cost
-  Session         24.4%       $8.90
+  Context       27.4% ██░░░░░░
+  5-hour limit     2% ░░░░░░░░   Wed 02:20
+  Weekly limit  ⚠ 82% ███████░   Wed 10:00
 
-                   used      resets
-  5-hour limit       2%   Wed 02:20
-  Weekly limit      16%   Wed 10:00
-
+  Cost          $8.90
   Extra usage   Disabled by your organization"
-  (let* ((rows (seq-mapcat (lambda (section)
-                             (map-elt section :rows))
-                           sections))
+  (let* ((rows (seq-mapcat #'identity groups))
          (name-width (seq-max (cons 0 (seq-map (lambda (row)
                                                  (length (map-elt row :name)))
                                                rows))))
-         (value-width (seq-max (cons 0 (seq-map #'length
-                                                (delq nil
-                                                      (append
-                                                       (seq-map (lambda (section)
-                                                                  (car (map-elt section :columns)))
-                                                                sections)
-                                                       (seq-map (lambda (row)
-                                                                  (map-elt row :value))
-                                                                rows)))))))
-         (detail-width (seq-max (cons 0 (seq-map #'length
-                                                 (delq nil
-                                                       (append
-                                                        (seq-map (lambda (section)
-                                                                   (cadr (map-elt section :columns)))
-                                                                 sections)
-                                                        (seq-map (lambda (row)
-                                                                   (map-elt row :detail))
-                                                                 rows)))))))
-         (line (lambda (row)
-                 (string-trim-right
-                  (if (or (map-elt row :value) (map-elt row :detail))
-                      (concat (string-pad (or (map-elt row :name) "") name-width)
-                              "  "
-                              (string-pad (or (map-elt row :value) "") value-width nil t)
-                              "   "
-                              (string-pad (or (map-elt row :detail) "") detail-width nil t)
-                              (when (map-elt row :extra)
-                                (concat "   " (map-elt row :extra))))
-                    (concat (string-pad (or (map-elt row :name) "") name-width)
-                            "  "
-                            (or (map-elt row :extra) "")))))))
-    (mapconcat (lambda (section)
-                 (string-join
-                  (append
-                   (when (map-elt section :columns)
-                     (list (propertize (funcall line
-                                                (list (cons :value (car (map-elt section :columns)))
-                                                      (cons :detail (cadr (map-elt section :columns)))))
-                                       'face 'agent-shell-secondary
-                                       'font-lock-face 'agent-shell-secondary)))
-                   (seq-map line (map-elt section :rows)))
-                  "\n"))
-               sections
-               "\n\n")))
+         (value-width (seq-max (cons 0 (seq-map (lambda (row)
+                                                  (length (or (map-elt row :value) "")))
+                                                rows))))
+         (detail-width (seq-max (cons 0 (seq-map (lambda (row)
+                                                   (length (or (map-elt row :detail) "")))
+                                                 rows))))
+         (dim (lambda (text)
+                (if (text-property-not-all 0 (length text) 'face nil text)
+                    text
+                  (propertize text
+                              'face 'agent-shell-secondary
+                              'font-lock-face 'agent-shell-secondary)))))
+    (mapconcat
+     (lambda (group)
+       (mapconcat
+        (lambda (row)
+          (string-trim-right
+           (if (or (map-elt row :value) (map-elt row :detail))
+               (concat (funcall dim (string-pad (map-elt row :name) name-width))
+                       "  "
+                       (funcall dim (string-pad (or (map-elt row :value) "") value-width nil t))
+                       "   "
+                       (funcall dim (string-pad (or (map-elt row :detail) "") detail-width nil t))
+                       (when (map-elt row :extra)
+                         (concat "   " (funcall dim (map-elt row :extra)))))
+             (concat (funcall dim (string-pad (map-elt row :name) name-width))
+                     "  "
+                     (funcall dim (or (map-elt row :extra) ""))))))
+        group
+        "\n"))
+     groups
+     "\n\n")))
 
 (provide 'agent-shell-usage)
 ;;; agent-shell-usage.el ends here

@@ -1572,7 +1572,7 @@ The fallback triggers when `agent-shell--build-content-blocks' fails."
         (funcall captured-on-success
                  `((stopReason . "end_turn")
                    (usage . ((totalTokens . 1500)))))
-        (should (equal (plist-get fragment :body) "  total=1500"))
+        (should (equal (plist-get fragment :body) "total=1500"))
         (should (eq (plist-get fragment :expanded) expand))))))
 
 (ert-deftest agent-shell-usage-format-functions-test ()
@@ -1594,13 +1594,11 @@ The fallback triggers when `agent-shell--build-content-blocks' fails."
                    "Context: 0.6% (6k/1m) Cost: $0.01 Weekly limit: 15%"))
     (should (equal (substring-no-properties
                     (agent-shell-usage-multiline-format usage))
-                   "              context     cost
-Session          0.6%    $0.01
+                   "Context       0.6% ░░░░░░░░
+5-hour limit    0% ░░░░░░░░
+Weekly limit   15% █░░░░░░░
 
-                 used   resets
-5-hour limit       0%
-Weekly limit      15%
-
+Cost          $0.01
 Extra usage   Disabled by your organization")))
   ;; Tokens alone have nothing to show.
   (should (equal (agent-shell-usage-multiline-format
@@ -1624,7 +1622,8 @@ Extra usage   Disabled by your organization")))
                    (list (cons :quota (list (list (cons :name "Weekly limit")
                                                   (cons :used-percent 15)))))))
                  "Weekly limit: 15% █░░░░░░░"))
-  ;; Labels are headings and values secondary, until context needs attention.
+  ;; Labels are headings, numbers default and bars secondary, until
+  ;; context needs attention.
   (let ((headline (agent-shell--usage-headline
                    (list (cons :context-used 100000)
                          (cons :context-size 1000000)
@@ -1632,11 +1631,13 @@ Extra usage   Disabled by your organization")))
                                                   (cons :used-percent 15))))))))
     (should (eq (get-text-property 0 'face headline) 'agent-shell-section-heading))
     (should (eq (get-text-property (string-search "10.0%" headline) 'face headline)
+                'default))
+    (should (eq (get-text-property (string-search "█░░░░░░░" headline) 'face headline)
                 'agent-shell-secondary))
     (should (eq (get-text-property (string-search "Weekly" headline) 'face headline)
                 'agent-shell-section-heading))
     (should (eq (get-text-property (string-search "15%" headline) 'face headline)
-                'agent-shell-secondary)))
+                'default)))
   (let ((headline (agent-shell--usage-headline
                    (list (cons :context-used 700000)
                          (cons :context-size 1000000)))))
@@ -2956,45 +2957,45 @@ Resets are local times relative to Monday Dec 14 2026."
                    "Dec 31 16:00"))))
 
 (ert-deftest agent-shell--format-usage-table-test ()
-  "Test `agent-shell--format-usage-table' lays out limits, then spend."
+  "Test `agent-shell--format-usage-table' lays out percentages, then money."
   (let ((table (agent-shell--format-usage-table
-                (agent-shell--usage-sections
+                (agent-shell--usage-groups
                  (list (cons :quota (agent-shell--make-quota
                                      (agent-shell-tests--quota-params))))
                  (agent-shell-tests--local-time 14 10)))))
     (should (equal (substring-no-properties table)
-                   "               used         resets
-5-hour limit    55%          15:00
-Weekly limit  ⚠ 82%      Wed 20:00
-Fable weekly     0%      Wed 20:00
+                   "5-hour limit    55% ████░░░░          15:00
+Weekly limit  ⚠ 82% ███████░      Wed 20:00
+Fable weekly     0% ░░░░░░░░      Wed 20:00
 
-Extra usage     59%   Dec 31 16:00   $118.73 of $200"))
-    (should (eq (get-text-property 0 'face table) 'agent-shell-secondary))
+Extra usage     59% █████░░░   Dec 31 16:00   $118.73 of $200"))
+    ;; Amounts stand out over secondary names, bars and reset times,
+    ;; unless a status flags the whole cell.
+    (dolist (text '("55%" "$118.73"))
+      (should (eq (get-text-property (string-search text table) 'face table)
+                  'default)))
+    (dolist (text '("5-hour limit" "████░░░░" "15:00"))
+      (should (eq (get-text-property (string-search text table) 'face table)
+                  'agent-shell-secondary)))
     (should (eq (get-text-property (string-search "⚠" table) 'face table)
+                'agent-shell-warning))
+    (should (eq (get-text-property (string-search "███████░" table) 'face table)
                 'agent-shell-warning))
     (should (equal (get-text-property (string-search "⚠" table) 'help-echo table)
                    "warning")))
-  ;; The session shares the plan limits' columns, and drops cost when
-  ;; none was reported.
+  ;; Context leads the percentages, and cost leads the money.
   (should (equal (agent-shell--format-usage-table
-                  (agent-shell--usage-sections
-                   (list (cons :context-used 244000)
+                  (agent-shell--usage-groups
+                   (list (cons :context-used 274000)
                          (cons :context-size 1000000)
                          (cons :cost-amount 8.9)
                          (cons :cost-currency "USD")
                          (cons :quota (list (list (cons :name "Weekly limit")
                                                   (cons :used-percent 16)))))))
-                 "              context     cost
-Session         24.4%    $8.90
+                 "Context       27.4% ██░░░░░░
+Weekly limit    16% █░░░░░░░
 
-                 used   resets
-Weekly limit      16%"))
-  (should (equal (agent-shell--format-usage-table
-                  (agent-shell--usage-sections
-                   (list (cons :context-used 244000)
-                         (cons :context-size 1000000))))
-                 "         context
-Session    24.4%"))
+Cost          $8.90"))
   (should (equal (agent-shell--format-usage-table nil) "")))
 
 (ert-deftest agent-shell--quota-update-test ()
@@ -3083,8 +3084,7 @@ Session    24.4%"))
             (should (equal (substring-no-properties (plist-get fragment :label-left))
                            "Context: 0.6% ░░░░░░░░"))
             (should (equal (substring-no-properties (plist-get fragment :body))
-                           "           context
-Session     0.6%"))
+                           "Context  0.6% ░░░░░░░░"))
             (should (plist-get fragment :expanded)))
         (should-not fragment))))
   ;; Cost alone has no bar to summarize, so the label falls back to Usage.
@@ -3113,34 +3113,6 @@ Session     0.6%"))
                     (cons :usage (list (cons :total-tokens 1500)))
                     (cons :usage-fragment-request-count 2))))
     (should-not fragment)))
-
-(ert-deftest agent-shell--update-usage-fragment-aligns-header-test ()
-  "Test a rendered plan usage header lines up with its columns."
-  (let ((agent-shell-show-usage-at-turn-end t)
-        (fragment nil))
-    (cl-letf (((symbol-function 'agent-shell--update-fragment)
-               (lambda (&rest args) (setq fragment args)))
-              ((symbol-function 'shell-maker-busy)
-               #'ignore))
-      (agent-shell--update-usage-fragment
-       :state (list (cons :quota (agent-shell--make-quota
-                                  (agent-shell-tests--quota-params)))
-                    (cons :usage nil)
-                    (cons :usage-fragment-request-count 1))))
-    (with-temp-buffer
-      (agent-shell-ui-update-fragment
-       (agent-shell-ui-make-fragment-model
-        :block-id "usage"
-        :label-left (plist-get fragment :label-left)
-        :label-right (plist-get fragment :label-right)
-        :body (plist-get fragment :body))
-       :expanded t)
-      (goto-char (point-min))
-      (let ((header-end (progn (search-forward "used") (current-column)))
-            (row-end (progn (search-forward "5-hour limit")
-                            (search-forward "%")
-                            (current-column))))
-        (should (= header-end row-end))))))
 
 (ert-deftest agent-shell--send-command-turn-end-plan-usage-test ()
   "Test a finished turn's usage includes plan usage, and a cancelled one has none."

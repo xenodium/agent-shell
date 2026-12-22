@@ -6473,9 +6473,7 @@ For example:
      :block-id (format "%s-usage" (map-elt state :usage-fragment-request-count))
      :label-left (or (agent-shell--usage-headline usage)
                      (propertize "Usage" 'font-lock-face 'agent-shell-section-heading))
-     ;; Fragments drop a body's leading two-space indent, which would
-     ;; shift an indented first line (a table header) left of its columns.
-     :body (concat "  " body)
+     :body body
      :expanded agent-shell-usage-expand-by-default
      :above-last-prompt (not (shell-maker-busy)))))
 
