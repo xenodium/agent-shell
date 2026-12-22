@@ -13793,11 +13793,30 @@ for this buffer's windows and are removed automatically when the
 buffer is killed.  Added to `agent-shell-mode-hook' and
 `agent-shell-viewport-view-mode-hook' so both the shell and its
 viewport realign; a same-size window switch also fires the
-buffer-change hook, so first display is covered too."
+buffer-change hook, so first display is covered too.
+
+A font change keeps window sizes, so `text-scale-mode-hook' (buffer
+local) and `after-setting-font-hook' (global, run by `set-frame-font')
+realign too, through `agent-shell--realign-on-font-change'."
   (add-hook 'window-size-change-functions
             #'agent-shell--realign-on-change nil t)
   (add-hook 'window-buffer-change-functions
-            #'agent-shell--realign-on-change nil t))
+            #'agent-shell--realign-on-change nil t)
+  (add-hook 'text-scale-mode-hook
+            #'agent-shell--realign-on-font-change nil t)
+  (add-hook 'after-setting-font-hook
+            #'agent-shell--realign-on-font-change))
+
+(defun agent-shell--realign-on-font-change ()
+  "Re-align the rendered markdown of every shell window, after a font change.
+
+Schedules `agent-shell--realign-on-change' for each window, which skips
+the ones not showing a shell or viewport.  Tables laid out in another
+font are laid out again, see `agent-shell-markdown-rerender-tables'.
+
+For example, \\[set-frame-font] from JetBrains Mono to Menlo lays out
+the visible shell tables again in Menlo."
+  (walk-windows #'agent-shell--realign-on-change nil t))
 
 (add-hook 'agent-shell-mode-hook #'agent-shell--enable-realign)
 (add-hook 'agent-shell-viewport-view-mode-hook

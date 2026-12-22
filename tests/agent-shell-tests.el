@@ -10716,6 +10716,33 @@ for the selected window's buffer instead."
       (kill-buffer shell-buffer)
       (kill-buffer other-buffer))))
 
+(ert-deftest agent-shell--realign-on-font-change-schedules-shell-windows ()
+  "Schedule a re-align for shell windows when the font changes.
+A font change keeps window sizes, so the window change hooks stay
+quiet, yet tables laid out in the old font need laying out again."
+  (let ((shell-buffer (generate-new-buffer "*realign-shell*"))
+        (other-buffer (generate-new-buffer "*realign-other*"))
+        (scheduled-for nil))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer shell-buffer
+            (agent-shell--enable-realign))
+          (should (memq #'agent-shell--realign-on-font-change
+                        after-setting-font-hook))
+          (should (memq #'agent-shell--realign-on-font-change
+                        (buffer-local-value 'text-scale-mode-hook
+                                            shell-buffer)))
+          (set-window-buffer (selected-window) shell-buffer)
+          (set-window-buffer (split-window) other-buffer)
+          (cl-letf (((symbol-function 'run-with-idle-timer)
+                     (lambda (_secs _repeat _fn buffer)
+                       (push buffer scheduled-for)
+                       'timer)))
+            (agent-shell--realign-on-font-change))
+          (should (equal scheduled-for (list shell-buffer))))
+      (kill-buffer shell-buffer)
+      (kill-buffer other-buffer))))
+
 (ert-deftest agent-shell--make-permission-actions-orders-allow-before-reject ()
   "Offer allowing before rejecting, whatever order the agent sent.
 Regression: Claude Code sends `reject_once' first, which used to render

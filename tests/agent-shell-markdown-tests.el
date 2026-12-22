@@ -3795,17 +3795,54 @@ buffer and one image is displayed in its place."
     (let ((calls 0))
       (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) 'w))
                 ((symbol-function 'window-body-width) (lambda (&rest _) 500))
+                ((symbol-function 'agent-shell-markdown--table-font)
+                 (lambda (_window) "Menlo 16"))
                 ((symbol-function 'agent-shell-markdown--render-table)
                  (lambda (_table) (setq calls (1+ calls)))))
         ;; Stored width (nil, rendered off-screen) differs from 500.
         (agent-shell-markdown-rerender-tables)
         (should (= calls 1))
         ;; Mark the table as already laid out for 500 -> skipped.
-        (put-text-property (point-min) (point-max)
-                           'agent-shell-markdown-table-width 500)
+        (add-text-properties (point-min) (point-max)
+                             '(agent-shell-markdown-table-width 500
+                               agent-shell-markdown-table-font "Menlo 16"))
         (setq calls 0)
         (agent-shell-markdown-rerender-tables)
         (should (= calls 0))))))
+
+(ert-deftest agent-shell-markdown-rerender-tables-follows-font-change ()
+  ;; A font change keeps the window's width, yet the table's columns
+  ;; were measured in the old font, so it is laid out again.
+  (with-temp-buffer
+    (insert "| A | B |\n|---|---|\n| 1 | 2 |\n")
+    (agent-shell-markdown-replace-markup)
+    (let ((calls 0)
+          (font "Menlo 16"))
+      (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) 'w))
+                ((symbol-function 'window-body-width) (lambda (&rest _) 500))
+                ((symbol-function 'agent-shell-markdown--table-font)
+                 (lambda (_window) font))
+                ((symbol-function 'agent-shell-markdown--render-table)
+                 (lambda (_table) (setq calls (1+ calls)))))
+        (add-text-properties (point-min) (point-max)
+                             '(agent-shell-markdown-table-width 500
+                               agent-shell-markdown-table-font "Menlo 16"))
+        (agent-shell-markdown-rerender-tables)
+        (should (= calls 0))
+        (setq font "JetBrains Mono 16")
+        (agent-shell-markdown-rerender-tables)
+        (should (= calls 1))))))
+
+(ert-deftest agent-shell-markdown-table-font-survives-text-scale ()
+  ;; `text-scale-mode' edits the face remapping in place, so a stored
+  ;; font sharing it would follow the new scale and never look stale.
+  (with-temp-buffer
+    (text-scale-set 2)
+    (let ((font (agent-shell-markdown--table-font (selected-window))))
+      (should (equal font (agent-shell-markdown--table-font (selected-window))))
+      (text-scale-set 3)
+      (should-not (equal font (agent-shell-markdown--table-font
+                               (selected-window)))))))
 
 (ert-deftest agent-shell-markdown-rerender-table-from-source ()
   ;; With SOURCE, the table at POS is laid out from it, SOURCE becomes

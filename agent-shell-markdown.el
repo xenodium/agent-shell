@@ -4495,6 +4495,8 @@ rendered region from inheriting either of our two properties."
        `(agent-shell-markdown-frozen t
                                      agent-shell-markdown-table-source ,source
                                      agent-shell-markdown-table-width ,width
+                                     agent-shell-markdown-table-font
+                                     ,(agent-shell-markdown--table-font window)
                                      ;; Mirror the source under the generic property that
                                      ;; `agent-shell-copy-as-markdown' reads, so tables reconstruct
                                      ;; the same way every other block does.
@@ -4502,6 +4504,7 @@ rendered region from inheriting either of our two properties."
                                      rear-nonsticky (agent-shell-markdown-frozen
                                                      agent-shell-markdown-table-source
                                                      agent-shell-markdown-table-width
+                                                     agent-shell-markdown-table-font
                                                      agent-shell-markdown-source)))
       ;; Mirror the per-cell `face' onto `font-lock-face' and mark the
       ;; region fontified, so the rendered table survives font-lock
@@ -4513,23 +4516,40 @@ rendered region from inheriting either of our two properties."
       (put-text-property table-start end 'fontified t)
       (agent-shell-markdown--tag-table :start table-start :end end))))
 
+(defun agent-shell-markdown--table-font (window)
+  "Return the font tables are laid out in for WINDOW, or nil without one.
+
+That is WINDOW's frame default font along with a copy of the current
+buffer's face remapping, which `text-scale-mode' adjusts in place.  For
+example:
+
+  (\"-*-JetBrains Mono-regular-normal-normal-*-16-*-*-*-m-0-iso10646-1\"
+   (default (:height 1.2) default))"
+  (when window
+    (cons (face-font 'default (window-frame window))
+          (copy-tree face-remapping-alist))))
+
 (defun agent-shell-markdown-rerender-tables ()
-  "Re-lay out tables whose stored width no longer matches the display.
+  "Re-lay out tables whose stored width or font no longer matches the display.
 
 Each rendered table carries its markdown on
-`agent-shell-markdown-table-source' and the window pixel width its
-columns were measured against on `agent-shell-markdown-table-width'
+`agent-shell-markdown-table-source', and the window pixel width and
+font its columns were measured against on
+`agent-shell-markdown-table-width' and `agent-shell-markdown-table-font'
 \(see `agent-shell-markdown--render-table').  This re-renders from
-the stashed source, at the current window width, only the tables
-whose stored width differs.  A table first laid out off-screen
-\(string-width) or at another width is realigned once shown, while
-tables already correct for the current width are left untouched.
+the stashed source, at the current window width and font, only the
+tables whose stored width or font differs.  A table first laid out
+off-screen (string-width), at another width or in another font is
+realigned once shown, while tables already correct for the current
+display are left untouched.
 
 A no-op when the buffer isn't displayed (nothing to measure
-against) or when every table is already at the current width, so it
-is safe to call on display and on resize."
+against) or when every table is already laid out for the current
+display, so it is safe to call on display, on resize and on a font
+change."
   (when-let* ((window (get-buffer-window (current-buffer) t))
-              (width (window-body-width window t)))
+              (width (window-body-width window t))
+              (font (agent-shell-markdown--table-font window)))
     (let ((regions nil))
       ;; Collect the stale tables' bounds (as markers, so re-rendering
       ;; one doesn't invalidate the others) and stashed source.
@@ -4539,8 +4559,10 @@ is safe to call on display and on resize."
           (while (setq match (text-property-search-forward
                               'agent-shell-markdown-table-source))
             (let ((beg (prop-match-beginning match)))
-              (unless (eql width (get-text-property
-                                  beg 'agent-shell-markdown-table-width))
+              (unless (and (eql width (get-text-property
+                                       beg 'agent-shell-markdown-table-width))
+                           (equal font (get-text-property
+                                        beg 'agent-shell-markdown-table-font)))
                 (push (list (cons :source (get-text-property
                                            beg 'agent-shell-markdown-table-source))
                             (cons :start (copy-marker beg))
