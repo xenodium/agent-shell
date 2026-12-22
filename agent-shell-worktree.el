@@ -144,7 +144,7 @@ creating a worktree from a specific base SHA."
   "Create a Git worktree at PATH, signaling an error on failure."
   (let ((output (shell-command-to-string
                  (format "git worktree add %s 2>&1"
-                         (shell-quote-argument path)))))
+                         (shell-quote-argument (file-local-name path))))))
     (unless (file-exists-p path)
       (user-error "Failed to create worktree: %s" output))))
 
