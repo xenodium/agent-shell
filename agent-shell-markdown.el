@@ -3714,9 +3714,16 @@ its font width or face remapping changes."
           (setq agent-shell-markdown--table-char-pixel-cache (cons key sw))
           sw)))))
 
-(defvar agent-shell-markdown--table-default-line-height nil
-  "Cached default line height in pixels.
-Computed once per session by `agent-shell-markdown--table-char-height-scale'.")
+(defvar agent-shell-markdown--table-line-height-cache nil
+  "Cached (FONT . HEIGHT) of the default line height in pixels.
+FONT is the frame's default font HEIGHT was measured with.  When the
+font changes, `agent-shell-markdown--table-char-height-scale'
+measures HEIGHT again and clears
+`agent-shell-markdown--table-height-scale-cache'.
+
+For example:
+
+  (\"-*-Menlo-regular-normal-normal-*-14-*-*-*-m-0-iso10646-1\" . 16)")
 
 (defconst agent-shell-markdown--table-min-height-scale 0.75
   "Minimum height scale factor.
@@ -3746,27 +3753,30 @@ column lines look broken.  Scaling tall glyphs down via the
 all rows so borders connect cleanly.
 
 The needed scale is just `default-h / char-h' — the factor that
-brings the glyph back to the default height.  Results are cached."
-  (let ((cached (gethash char agent-shell-markdown--table-height-scale-cache
-                         'miss)))
-    (if (eq cached 'miss)
-        (let ((scale
-               (let* ((win (selected-window))
-                      (default-h
-                       (or agent-shell-markdown--table-default-line-height
-                           (setq agent-shell-markdown--table-default-line-height
-                                 (agent-shell-markdown--table-measure-line-height
-                                  win "A"))))
-                      (char-h (agent-shell-markdown--table-measure-line-height
-                               win (string char))))
-                 (when (> char-h default-h)
-                   (let ((ratio (/ (float default-h) char-h)))
-                     (and (>= ratio
-                              agent-shell-markdown--table-min-height-scale)
-                          ratio))))))
-          (puthash char scale agent-shell-markdown--table-height-scale-cache)
-          scale)
-      cached)))
+brings the glyph back to the default height.  Results are cached
+until the frame's default font changes."
+  (let* ((win (selected-window))
+         (font (face-font 'default (window-frame win))))
+    (unless (equal font (car agent-shell-markdown--table-line-height-cache))
+      (clrhash agent-shell-markdown--table-height-scale-cache)
+      (setq agent-shell-markdown--table-line-height-cache
+            (cons font (agent-shell-markdown--table-measure-line-height
+                        win "A"))))
+    (let ((cached (gethash char agent-shell-markdown--table-height-scale-cache
+                           'miss)))
+      (if (eq cached 'miss)
+          (let ((scale
+                 (let ((default-h (cdr agent-shell-markdown--table-line-height-cache))
+                       (char-h (agent-shell-markdown--table-measure-line-height
+                                win (string char))))
+                   (when (> char-h default-h)
+                     (let ((ratio (/ (float default-h) char-h)))
+                       (and (>= ratio
+                                agent-shell-markdown--table-min-height-scale)
+                            ratio))))))
+            (puthash char scale agent-shell-markdown--table-height-scale-cache)
+            scale)
+        cached))))
 
 (defun agent-shell-markdown--table-apply-height-scaling (str)
   "Add display height scaling to tall characters in STR.

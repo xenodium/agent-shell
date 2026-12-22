@@ -3577,6 +3577,24 @@ after" nil)))))
                           5))
                  '("a 日" "本語"))))
 
+(ert-deftest agent-shell-markdown-table-char-height-scale-follows-font-change ()
+  ;; A scale measured under one font must not outlive it: after a
+  ;; font change, CJK glyphs as tall as ASCII need no scaling.
+  (let ((agent-shell-markdown--table-line-height-cache nil)
+        (agent-shell-markdown--table-height-scale-cache
+         (make-hash-table :test 'eq))
+        (font "Menlo 14")
+        (heights '(("Menlo 14" . (("A" . 16) ("看" . 20)))
+                   ("PingFang SC 14" . (("A" . 20) ("看" . 20))))))
+    (cl-letf (((symbol-function 'face-font)
+               (lambda (&rest _) font))
+              ((symbol-function 'agent-shell-markdown--table-measure-line-height)
+               (lambda (_win str)
+                 (map-nested-elt heights (list font str)))))
+      (should (= 0.8 (agent-shell-markdown--table-char-height-scale ?看)))
+      (setq font "PingFang SC 14")
+      (should-not (agent-shell-markdown--table-char-height-scale ?看)))))
+
 (defun agent-shell-markdown-tests--image-text (text)
   "Return TEXT with a `display' image over all of it.
 As a render function shows an equation: the source stays in the
