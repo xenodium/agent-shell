@@ -37,6 +37,7 @@
 (require 'agent-shell-dnd)
 (require 'agent-shell-list-edit)
 (require 'agent-shell-markdown)
+(require 'agent-shell-path)
 (require 'agent-shell-prompt)
 (require 'agent-shell-faces)
 (require 'shell-maker)
@@ -1807,6 +1808,7 @@ For example, offer to kill associated shell session."
             #'agent-shell--render-markdown nil t)
   (add-hook 'post-command-hook
             #'agent-shell-markdown--handle-point-in-table nil t)
+  (add-hook 'post-command-hook #'agent-shell--reveal-elided-paths nil t)
   (agent-shell--enable-dnd)
   (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
   (agent-shell-viewport--update-header)

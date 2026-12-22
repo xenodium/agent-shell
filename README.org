@@ -1274,6 +1274,7 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-droid-default-reasoning-effort       | Default reasoning effort.                                                       |
 | agent-shell-droid-default-session-mode-id        | Default Droid AI session mode ID.                                               |
 | agent-shell-droid-environment                    | Environment variables for the Factory Droid ACP client.                         |
+| agent-shell-elided-path-max-width                | Chars a long path in a tool call label is shortened to fit.                     |
 | agent-shell-embed-file-size-limit                | Maximum file size in bytes for embedding with ContentBlock::Resource.           |
 | agent-shell-file-completion-enabled              | Non-nil pops project file completion as @ is typed.                             |
 | agent-shell-file-display-action                  | Display action for files opened from a link, image, or ‘@file’ mention.         |

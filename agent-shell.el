@@ -99,6 +99,7 @@
 (require 'agent-shell-openai)
 (require 'agent-shell-openclaw)
 (require 'agent-shell-opencode)
+(require 'agent-shell-path)
 (require 'agent-shell-pi)
 (require 'agent-shell-project)
 (require 'agent-shell-prompt)
@@ -5777,8 +5778,9 @@ Returns propertized labels in :status and :title propertized."
                                (map-elt tool-call :raw-input))
                               "question"
                             (map-elt tool-call :kind))))
-           (title (when-let* ((text (agent-shell--shorten-paths
-                                     (map-elt tool-call :title)))
+           (title (when-let* ((text (agent-shell--abbreviate-home
+                                     (agent-shell--shorten-paths
+                                      (map-elt tool-call :title))))
                               ;; Execute commands go to body instead; use description as title.
                               ((not (equal (map-elt tool-call :kind) "execute"))))
                     ;; Strip kind prefix from title to avoid
@@ -5790,8 +5792,9 @@ Returns propertized labels in :status and :title propertized."
                                              (downcase text)))
                         (string-trim-left (substring text (length (map-elt tool-call :kind))))
                       text)))
-           (description (or (agent-shell--shorten-paths
-                             (map-elt tool-call :description))
+           (description (or (agent-shell--abbreviate-home
+                             (agent-shell--shorten-paths
+                              (map-elt tool-call :description)))
                             ;; Fall back to the first line of the command when
                             ;; description is missing for execute tool calls.
                             ;; Claude Code streams the command ahead of its
@@ -5799,7 +5802,8 @@ Returns propertized labels in :status and :title propertized."
                             ;; rather than flash a wrapped command block.
                             (when (equal (map-elt tool-call :kind) "execute")
                               (agent-shell--fit-to-window-line
-                               :text (agent-shell--first-line (map-elt tool-call :title))
+                               :text (agent-shell--abbreviate-home
+                                      (agent-shell--first-line (map-elt tool-call :title)))
                                :buffer (map-elt state :buffer)
                                ;; Indicator, separator and group indent.
                                :reserved (+ (string-width (or status "")) 5)))))
@@ -5819,9 +5823,10 @@ Returns propertized labels in :status and :title propertized."
                         (description
                          (propertize description 'font-lock-face 'default)))))
       `((:status . ,status)
-        (:title . ,(if (and label stats)
-                       (concat label " " stats)
-                     (or label stats)))))))
+        (:title . ,(agent-shell--elide-paths
+                    (if (and label stats)
+                        (concat label " " stats)
+                      (or label stats))))))))
 
 (defun agent-shell--format-plan (entries)
   "Format plan ENTRIES for shell rendering.
@@ -6187,6 +6192,7 @@ variable (see makunbound)"))
       (add-hook 'post-self-insert-hook #'agent-shell--continue-list-item nil t)
       (add-hook 'post-command-hook
                 #'agent-shell-markdown--handle-point-in-table nil t)
+      (add-hook 'post-command-hook #'agent-shell--reveal-elided-paths nil t)
       (agent-shell--enable-dnd)
       (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
       (agent-shell--setup-modeline)

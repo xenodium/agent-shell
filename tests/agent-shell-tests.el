@@ -10832,6 +10832,49 @@ the global hook value must stay quiet."
                     0 'font-lock-face
                     (map-elt (agent-shell-make-tool-call-label state "t1") :title))))))
 
+(ert-deftest agent-shell-make-tool-call-label-quiets-paths-test ()
+  "Commands standing in for a label abbreviate home and elide long paths."
+  (let* ((process-environment (cons "HOME=/home/me" process-environment))
+         (title (map-elt (agent-shell-make-tool-call-label
+                          '((:tool-calls . (("t1" . ((:kind . "execute")
+                                                     (:status . "completed")
+                                                     (:title . "cd /home/me/stuff/code/agent-shell/tests/fixtures/app; make")))))
+                            (:buffer . nil))
+                          "t1")
+                         :title)))
+    (should (equal (substring-no-properties title)
+                   "cd ~/stuff/code/agent-shell/tests/fixtures/app; make"))
+    ;; Displays as ~/stuff/code/.../tests/fixtures/app.
+    (should (equal (get-text-property (string-search "agent-shell" title) 'display title)
+                   "..."))
+    (should-not (get-text-property (string-search "code" title) 'display title))
+    (should-not (get-text-property (string-search "tests" title) 'display title))))
+
+(ert-deftest agent-shell-update-fragment-reveals-elided-label-path-test ()
+  "A rendered label's elided path reveals whole while point is on its line."
+  (agent-shell-tests--with-persistent-prompt-shell
+   (lambda ()
+     (agent-shell--update-fragment
+      :state agent-shell--state
+      :block-id "t1"
+      :label-left "Command"
+      :label-right (agent-shell--elide-paths
+                    "cd /opt/homebrew/Cellar/emacs-plus@31/31.1/share/emacs/31.1/lisp; make")
+      :expanded t)
+     (let ((code (save-excursion
+                   (goto-char (point-min))
+                   (search-forward "emacs-plus")
+                   (match-beginning 0))))
+       (agent-shell--reveal-elided-paths)
+       (should (equal (get-text-property code 'display) "..."))
+       (goto-char code)
+       (beginning-of-line)
+       (agent-shell--reveal-elided-paths)
+       (should-not (get-text-property code 'display))
+       (should (equal (buffer-substring-no-properties
+                       code (+ code (length "emacs-plus@31/31.1/share")))
+                      "emacs-plus@31/31.1/share"))))))
+
 (ert-deftest agent-shell-make-tool-call-label-dims-read-line-range-test ()
   "A read's trailing line range renders as an annotation beside its path."
   (let ((title (lambda (kind text)
