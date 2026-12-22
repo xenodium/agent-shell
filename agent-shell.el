@@ -13796,19 +13796,26 @@ viewport realign; a same-size window switch also fires the
 buffer-change hook, so first display is covered too.
 
 A font change keeps window sizes, so `text-scale-mode-hook' (buffer
-local) and `after-setting-font-hook' (global, run by `set-frame-font')
-realign too, through `agent-shell--realign-on-font-change'."
+local), `after-setting-font-hook' (global, run by `set-frame-font'),
+`enable-theme-functions' and `disable-theme-functions' (global, as a
+theme can set the default font) realign too, through
+`agent-shell--realign-on-font-change'."
   (add-hook 'window-size-change-functions
             #'agent-shell--realign-on-change nil t)
   (add-hook 'window-buffer-change-functions
             #'agent-shell--realign-on-change nil t)
   (add-hook 'text-scale-mode-hook
             #'agent-shell--realign-on-font-change nil t)
-  (add-hook 'after-setting-font-hook
-            #'agent-shell--realign-on-font-change))
+  (dolist (hook '(after-setting-font-hook
+                  enable-theme-functions
+                  disable-theme-functions))
+    (add-hook hook #'agent-shell--realign-on-font-change)))
 
-(defun agent-shell--realign-on-font-change ()
+(defun agent-shell--realign-on-font-change (&rest _)
   "Re-align the rendered markdown of every shell window, after a font change.
+
+Ignores its arguments, so it can run from hooks passing the theme,
+such as `enable-theme-functions'.
 
 Schedules `agent-shell--realign-on-change' for each window, which skips
 the ones not showing a shell or viewport.  Tables laid out in another

@@ -10727,8 +10727,11 @@ quiet, yet tables laid out in the old font need laying out again."
         (save-window-excursion
           (with-current-buffer shell-buffer
             (agent-shell--enable-realign))
-          (should (memq #'agent-shell--realign-on-font-change
-                        after-setting-font-hook))
+          (dolist (hook '(after-setting-font-hook
+                          enable-theme-functions
+                          disable-theme-functions))
+            (should (memq #'agent-shell--realign-on-font-change
+                          (symbol-value hook))))
           (should (memq #'agent-shell--realign-on-font-change
                         (buffer-local-value 'text-scale-mode-hook
                                             shell-buffer)))
@@ -10738,8 +10741,10 @@ quiet, yet tables laid out in the old font need laying out again."
                      (lambda (_secs _repeat _fn buffer)
                        (push buffer scheduled-for)
                        'timer)))
-            (agent-shell--realign-on-font-change))
-          (should (equal scheduled-for (list shell-buffer))))
+            (agent-shell--realign-on-font-change)
+            ;; Theme hooks pass the theme along.
+            (agent-shell--realign-on-font-change 'some-theme))
+          (should (equal scheduled-for (list shell-buffer shell-buffer))))
       (kill-buffer shell-buffer)
       (kill-buffer other-buffer))))
 
