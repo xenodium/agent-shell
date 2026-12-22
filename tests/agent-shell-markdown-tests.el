@@ -3591,9 +3591,29 @@ after" nil)))))
               ((symbol-function 'agent-shell-markdown--table-measure-line-height)
                (lambda (_win str)
                  (map-nested-elt heights (list font str)))))
-      (should (= 0.8 (agent-shell-markdown--table-char-height-scale ?看)))
+      (should (= 0.8 (agent-shell-markdown--table-char-height-scale
+                      :char ?看 :window (selected-window))))
       (setq font "PingFang SC 14")
-      (should-not (agent-shell-markdown--table-char-height-scale ?看)))))
+      (should-not (agent-shell-markdown--table-char-height-scale
+                   :char ?看 :window (selected-window))))))
+
+(ert-deftest agent-shell-markdown-table-char-height-scale-measures-in-window ()
+  ;; Glyphs are measured in the window showing the table, whose frame
+  ;; may use another font than the selected window's.
+  (save-window-excursion
+    (let ((agent-shell-markdown--table-line-height-cache nil)
+          (agent-shell-markdown--table-height-scale-cache
+           (make-hash-table :test 'eq))
+          (table-window (split-window))
+          (measured-in nil))
+      (cl-letf (((symbol-function 'agent-shell-markdown--table-measure-line-height)
+                 (lambda (win _str)
+                   (push win measured-in)
+                   20)))
+        (agent-shell-markdown--table-char-height-scale
+         :char ?看 :window table-window))
+      (should measured-in)
+      (should (seq-every-p (lambda (win) (eq win table-window)) measured-in)))))
 
 (ert-deftest agent-shell-markdown-table-measure-line-height-ignores-vscroll ()
   ;; `buffer-text-pixel-size' subtracts the window's vscroll, so a
@@ -4371,11 +4391,11 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
   ;; whole pass is a no-op since the measurement APIs aren't available.
   (let ((input "Auth System"))
     (should (equal input
-                   (agent-shell-markdown--table-apply-height-scaling input))))
+                   (agent-shell-markdown--table-apply-height-scaling :str input))))
   ;; In batch (no graphic display), even non-ASCII passes through
   ;; unchanged.  The function still returns a string.
   (should (stringp
-           (agent-shell-markdown--table-apply-height-scaling "⚠️ Review"))))
+           (agent-shell-markdown--table-apply-height-scaling :str "⚠️ Review"))))
 
 (ert-deftest agent-shell-markdown-table-measure-line-height-leaves-window-alone ()
   ;; Regression: measuring must not show its buffer in the window, which

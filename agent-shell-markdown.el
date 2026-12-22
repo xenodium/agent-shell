@@ -3751,8 +3751,8 @@ into its top line, or -179 when scrolled 200 pixels into an image."
             (cdr (buffer-text-pixel-size nil win))))
       (set-window-vscroll win vscroll t))))
 
-(defun agent-shell-markdown--table-char-height-scale (char)
-  "Return the display height scale needed for CHAR, or nil if none.
+(cl-defun agent-shell-markdown--table-char-height-scale (&key char window)
+  "Return the display height scale needed for CHAR in WINDOW, or nil if none.
 
 Color emoji and CJK glyphs typically render taller than the default
 line height, which makes cells containing them taller than ASCII-only
@@ -3764,21 +3764,27 @@ all rows so borders connect cleanly.
 
 The needed scale is just `default-h / char-h' — the factor that
 brings the glyph back to the default height.  Results are cached
-until the frame's default font changes."
-  (let* ((win (selected-window))
-         (font (face-font 'default (window-frame win))))
-    (unless (equal font (car agent-shell-markdown--table-line-height-cache))
+until the default font of WINDOW's frame changes.
+
+For example, with a 21 pixel default line and 看 measuring 22:
+
+  (agent-shell-markdown--table-char-height-scale
+   :char ?看 :window (selected-window))
+  ;; => 0.9545454545454546"
+  (let ((font (face-font 'default (window-frame window))))
+    (unless (and agent-shell-markdown--table-line-height-cache
+                 (equal font (car agent-shell-markdown--table-line-height-cache)))
       (clrhash agent-shell-markdown--table-height-scale-cache)
       (setq agent-shell-markdown--table-line-height-cache
             (cons font (agent-shell-markdown--table-measure-line-height
-                        win "A"))))
+                        window "A"))))
     (let ((cached (gethash char agent-shell-markdown--table-height-scale-cache
                            'miss)))
       (if (eq cached 'miss)
           (let ((scale
                  (let ((default-h (cdr agent-shell-markdown--table-line-height-cache))
                        (char-h (agent-shell-markdown--table-measure-line-height
-                                win (string char))))
+                                window (string char))))
                    (when (> char-h default-h)
                      (let ((ratio (/ (float default-h) char-h)))
                        (and (>= ratio
@@ -3788,11 +3794,18 @@ until the frame's default font changes."
             scale)
         cached))))
 
-(defun agent-shell-markdown--table-apply-height-scaling (str)
+(cl-defun agent-shell-markdown--table-apply-height-scaling (&key str window)
   "Add display height scaling to tall characters in STR.
 Returns a new string with `display' `(height N)' on glyphs that
 would otherwise cause uneven row heights — emoji, CJK, etc.
-ASCII-only strings short-circuit and are returned unchanged."
+Glyphs are measured in WINDOW, the one showing the table, or the
+selected window without one.  ASCII-only strings short-circuit and
+are returned unchanged.
+
+For example, with a 21 pixel default line and 看 measuring 22:
+
+  (agent-shell-markdown--table-apply-height-scaling :str \"a看\")
+  ;; => #(\"a看\" 1 2 (display (height 0.9545454545454546)))"
   (if (or (not (display-graphic-p))
           (string-match-p (rx bos (* ascii) eos) str))
       str
@@ -3800,14 +3813,15 @@ ASCII-only strings short-circuit and are returned unchanged."
           (len (length str)))
       (dotimes (i len)
         (let* ((ch (seq-elt result i))
-               (scale (agent-shell-markdown--table-char-height-scale ch)))
+               (scale (agent-shell-markdown--table-char-height-scale
+                       :char ch :window window)))
           ;; Also scale a base char that's about to be widened by VS-16
           ;; (forces emoji presentation, which is what makes ⚠ become ⚠️).
           (unless scale
             (when (and (< (1+ i) len)
                        (= (seq-elt result (1+ i)) #xFE0F))
               (setq scale (agent-shell-markdown--table-char-height-scale
-                           #xFE0F))))
+                           :char #xFE0F :window window))))
           (when scale
             (put-text-property i (1+ i) 'display
                                `(height ,scale)
@@ -4372,9 +4386,10 @@ containing emoji/CJK line up with the column's right border."
               (processed-cells nil))
           (dolist (cell cells)
             (let* ((processed (agent-shell-markdown--table-apply-height-scaling
-                               (agent-shell-markdown--table-fit-images
-                                :text (map-elt cell :content)
-                                :window window)))
+                               :str (agent-shell-markdown--table-fit-images
+                                     :text (map-elt cell :content)
+                                     :window window)
+                               :window window))
                    (dw (agent-shell-markdown--table-display-width
                         :str processed :window window)))
               (push processed processed-cells)
