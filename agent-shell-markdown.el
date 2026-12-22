@@ -3736,10 +3736,20 @@ scripts with tall ascenders/descenders like Arabic (~0.63).")
   "Cache of height scale factors keyed by character.")
 
 (defun agent-shell-markdown--table-measure-line-height (win str)
-  "Return the rendered pixel height of STR as a single line in WIN."
-  (with-temp-buffer
-    (insert str "\n")
-    (cdr (buffer-text-pixel-size nil win))))
+  "Return the rendered pixel height of STR as a single line in WIN.
+
+Measured with WIN's vertical scroll at 0 and restored afterwards, as
+`buffer-text-pixel-size' subtracts it.  For example, \"A\" in a 21
+pixel line measures 21, rather than 9 with WIN scrolled 12 pixels
+into its top line, or -179 when scrolled 200 pixels into an image."
+  (let ((vscroll (window-vscroll win t)))
+    (unwind-protect
+        (progn
+          (set-window-vscroll win 0 t)
+          (with-temp-buffer
+            (insert str "\n")
+            (cdr (buffer-text-pixel-size nil win))))
+      (set-window-vscroll win vscroll t))))
 
 (defun agent-shell-markdown--table-char-height-scale (char)
   "Return the display height scale needed for CHAR, or nil if none.

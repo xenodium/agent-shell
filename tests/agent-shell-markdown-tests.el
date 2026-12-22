@@ -3595,6 +3595,21 @@ after" nil)))))
       (setq font "PingFang SC 14")
       (should-not (agent-shell-markdown--table-char-height-scale ?看)))))
 
+(ert-deftest agent-shell-markdown-table-measure-line-height-ignores-vscroll ()
+  ;; `buffer-text-pixel-size' subtracts the window's vscroll, so a
+  ;; window scrolled partway into its top line must not shrink the
+  ;; measured height, and its vscroll must be left as it was.
+  (let ((vscroll 12))
+    (cl-letf (((symbol-function 'window-vscroll)
+               (lambda (&rest _) vscroll))
+              ((symbol-function 'set-window-vscroll)
+               (lambda (_win value &rest _) (setq vscroll value)))
+              ((symbol-function 'buffer-text-pixel-size)
+               (lambda (&rest _) (cons 10 (- 21 vscroll)))))
+      (should (= 21 (agent-shell-markdown--table-measure-line-height
+                     (selected-window) "A")))
+      (should (= 12 vscroll)))))
+
 (defun agent-shell-markdown-tests--image-text (text)
   "Return TEXT with a `display' image over all of it.
 As a render function shows an equation: the source stays in the
