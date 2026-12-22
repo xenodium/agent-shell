@@ -1501,6 +1501,7 @@ The fallback triggers when `agent-shell--build-content-blocks' fails."
                                   (cons :last-entry-type nil)
                                   (cons :tool-calls nil)
                                   (cons :usage (list (cons :total-tokens 0)))
+                                  (cons :usage-fragment-request-count nil)
                                   (cons :idle-timer nil)))
         (agent-shell-show-busy-indicator nil)
         (agent-shell-show-usage-at-turn-end nil))
@@ -1544,6 +1545,7 @@ The fallback triggers when `agent-shell--build-content-blocks' fails."
                                     (cons :last-entry-type nil)
                                     (cons :tool-calls nil)
                                     (cons :usage (list (cons :total-tokens 0)))
+                                    (cons :usage-fragment-request-count nil)
                                     (cons :idle-timer nil)))
           (agent-shell-show-busy-indicator nil)
           (agent-shell-show-usage-at-turn-end t)
@@ -1561,33 +1563,86 @@ The fallback triggers when `agent-shell--build-content-blocks' fails."
                 ((symbol-function 'agent-shell--update-fragment)
                  (lambda (&rest args) (setq fragment args)))
                 ((symbol-function 'agent-shell--prompt-queue-process-next)
-                 (lambda (&rest _))))
+                 (lambda (&rest _)))
+                ((symbol-function 'shell-maker-busy)
+                 (lambda () t)))
         (agent-shell--send-command
          :prompt "Hello"
          :shell-buffer (current-buffer))
         (funcall captured-on-success
                  `((stopReason . "end_turn")
                    (usage . ((totalTokens . 1500)))))
-        (should (equal (plist-get fragment :body) "total=1500"))
+        (should (equal (plist-get fragment :body) "  total=1500"))
         (should (eq (plist-get fragment :expanded) expand))))))
 
 (ert-deftest agent-shell-usage-format-functions-test ()
   "Test the built-in usage format functions."
-  (let ((usage (list (cons :input-tokens 1000)
-                     (cons :output-tokens 110)
+  (let ((usage (list (cons :quota (list (list (cons :name "5-hour limit")
+                                              (cons :used-percent 0))
+                                        (list (cons :name "Weekly limit")
+                                              (cons :used-percent 15))
+                                        (list (cons :name "Extra usage")
+                                              (cons :description "Disabled by your organization"))))
+                     (cons :input-tokens 1000)
                      (cons :total-tokens 1110)
                      (cons :context-used 6000)
-                     (cons :context-size 1000000))))
+                     (cons :context-size 1000000)
+                     (cons :cost-amount 0.01)
+                     (cons :cost-currency "USD"))))
     (should (equal (substring-no-properties
                     (agent-shell-usage-one-line-format usage))
-                   (substring-no-properties
-                    (agent-shell--format-usage usage))))
-    (should-not (string-match-p "\n" (agent-shell-usage-one-line-format usage)))
+                   "Context: 0.6% (6k/1m) Cost: $0.01 Weekly limit: 15%"))
     (should (equal (substring-no-properties
                     (agent-shell-usage-multiline-format usage))
-                   (substring-no-properties
-                    (agent-shell--format-usage usage t))))
-    (should (string-match-p "\n" (agent-shell-usage-multiline-format usage)))))
+                   "              context     cost
+Session          0.6%    $0.01
+
+                 used   resets
+5-hour limit       0%
+Weekly limit      15%
+
+Extra usage   Disabled by your organization")))
+  ;; Tokens alone have nothing to show.
+  (should (equal (agent-shell-usage-multiline-format
+                  (list (cons :total-tokens 1110)))
+                 ""))
+  (should (equal (agent-shell-usage-one-line-format
+                  (list (cons :total-tokens 1110)))
+                 "")))
+
+(ert-deftest agent-shell--usage-headline-test ()
+  "Test `agent-shell--usage-headline' shows context and plan usage with data."
+  (should (equal (substring-no-properties
+                  (agent-shell--usage-headline
+                   (list (cons :context-used 6000)
+                         (cons :context-size 1000000)
+                         (cons :quota (list (list (cons :name "Weekly limit")
+                                                  (cons :used-percent 15)))))))
+                 "Context: 0.6% ░░░░░░░░ Weekly limit: 15% █░░░░░░░"))
+  (should (equal (substring-no-properties
+                  (agent-shell--usage-headline
+                   (list (cons :quota (list (list (cons :name "Weekly limit")
+                                                  (cons :used-percent 15)))))))
+                 "Weekly limit: 15% █░░░░░░░"))
+  ;; Labels are headings and values secondary, until context needs attention.
+  (let ((headline (agent-shell--usage-headline
+                   (list (cons :context-used 100000)
+                         (cons :context-size 1000000)
+                         (cons :quota (list (list (cons :name "Weekly limit")
+                                                  (cons :used-percent 15))))))))
+    (should (eq (get-text-property 0 'face headline) 'agent-shell-section-heading))
+    (should (eq (get-text-property (string-search "10.0%" headline) 'face headline)
+                'agent-shell-secondary))
+    (should (eq (get-text-property (string-search "Weekly" headline) 'face headline)
+                'agent-shell-section-heading))
+    (should (eq (get-text-property (string-search "15%" headline) 'face headline)
+                'agent-shell-secondary)))
+  (let ((headline (agent-shell--usage-headline
+                   (list (cons :context-used 700000)
+                         (cons :context-size 1000000)))))
+    (should (eq (get-text-property (string-search "70.0%" headline) 'face headline)
+                'agent-shell-warning)))
+  (should-not (agent-shell--usage-headline (list (cons :total-tokens 1110)))))
 
 (ert-deftest agent-shell--send-command-asks-to-drain-queue-on-cancel-test ()
   "Test a cancelled turn moves on to the queued prompts only if confirmed.
@@ -2778,6 +2833,363 @@ fast: requesting on... done"))
                    1000))
     (should (equal (map-elt (plist-get (car emitted) :data) :meta)
                    '((_claude/rateLimit (status . "allowed")))))))
+
+(defun agent-shell-tests--local-time (day hour)
+  "Return December DAY 2026 at HOUR, local time."
+  (encode-time (list 0 0 hour day 12 2026 nil -1 nil)))
+
+(defun agent-shell-tests--quota-params ()
+  "Return the params of a `quota/status_update' notification.
+
+Resets are local times relative to Monday Dec 14 2026."
+  (let ((iso (lambda (day hour)
+               (format-time-string "%FT%T.000Z"
+                                   (agent-shell-tests--local-time day hour)
+                                   t))))
+    `((pools . [((poolId . "plan")
+                 (label . "Plan usage")
+                 (state . "available")
+                 (meters . [((meterId . "five_hour")
+                             (label . "5-hour limit")
+                             (usedPercent . 54.6)
+                             (window . "PT5H")
+                             (resetsAt . ,(funcall iso 14 15))
+                             (status . "ok"))
+                            ((meterId . "seven_day")
+                             (label . "Weekly limit")
+                             (usedPercent . 82.1)
+                             (window . "P7D")
+                             (resetsAt . ,(funcall iso 16 20))
+                             (status . "warning"))]))
+                ((poolId . "seven_day_fable")
+                 (label . "Fable weekly")
+                 (state . "available")
+                 (meters . [((meterId . "seven_day")
+                             (label . "Weekly limit")
+                             (usedPercent . 0)
+                             (window . "P7D")
+                             (resetsAt . ,(funcall iso 16 20)))]))
+                ((poolId . "extra_usage")
+                 (label . "Extra usage")
+                 (meters . [((meterId . "monthly_cap")
+                             (label . "Monthly spend limit")
+                             (usedPercent . 59.4)
+                             (status . "ok")
+                             (used . 118.73)
+                             (limit . 200)
+                             (unit . "USD")
+                             (resetsAt . ,(funcall iso 31 16)))]))]))))
+
+(ert-deftest agent-shell--make-quota-test ()
+  "Test `agent-shell--make-quota' names meters and keeps described pools."
+  (let ((quota (agent-shell--make-quota
+                '((pools . [((poolId . "plan")
+                             (label . "Plan usage")
+                             (meters . [((meterId . "five_hour")
+                                         (label . "5-hour limit")
+                                         (window . "PT5H")
+                                         (status . "ok"))]))
+                            ((poolId . "extra_usage")
+                             (label . "Extra usage")
+                             (description . "Disabled by your organization")
+                             (state . "unavailable")
+                             (meters . []))
+                            ((poolId . "empty")
+                             (label . "Empty")
+                             (meters . []))])))))
+    (should (equal (seq-map (lambda (meter) (map-elt meter :name)) quota)
+                   '("5-hour limit" "Extra usage")))
+    (should-not (map-elt (seq-first quota) :used-percent))
+    (should (equal (map-elt (seq-first quota) :status) "ok"))
+    (should (equal (map-elt (seq-elt quota 1) :description)
+                   "Disabled by your organization")))
+  (should (equal (seq-map (lambda (meter) (map-elt meter :name))
+                          (agent-shell--make-quota (agent-shell-tests--quota-params)))
+                 '("5-hour limit" "Weekly limit" "Fable weekly" "Extra usage")))
+  (should (equal (map-elt (seq-first (agent-shell--make-quota (agent-shell-tests--quota-params)))
+                          :resets-at)
+                 (agent-shell-tests--local-time 14 15))))
+
+(ert-deftest agent-shell--usage-bar-test ()
+  "Test `agent-shell--usage-bar' only fills the last cell at 100."
+  (should (equal (agent-shell--usage-bar 0) "░░░░░░░░"))
+  (should (equal (agent-shell--usage-bar 50) "████░░░░"))
+  (should (equal (agent-shell--usage-bar 82) "███████░"))
+  (should (equal (agent-shell--usage-bar 99) "███████░"))
+  (should (equal (agent-shell--usage-bar 100) "████████"))
+  (should (equal (agent-shell--usage-bar 120) "████████")))
+
+(ert-deftest agent-shell--quota-headline-test ()
+  "Test `agent-shell--quota-headline' picks the most used limit."
+  (let ((headline (agent-shell--quota-headline
+                   (agent-shell--make-quota (agent-shell-tests--quota-params)))))
+    (should (equal (substring-no-properties headline)
+                   "Weekly limit: 82% ███████░"))
+    (should (eq (get-text-property 0 'face headline) 'agent-shell-section-heading))
+    (should (eq (get-text-property (string-search "82%" headline) 'face headline)
+                'agent-shell-warning)))
+  ;; Spend meters never make the headline.
+  (should (equal (substring-no-properties
+                  (agent-shell--quota-headline
+                   (list (list (cons :name "5-hour limit") (cons :used-percent 10))
+                         (list (cons :name "Extra usage") (cons :used-percent 90)
+                               (cons :used 180) (cons :limit 200)))))
+                 "5-hour limit: 10% █░░░░░░░"))
+  (should-not (agent-shell--quota-headline
+               (agent-shell--make-quota
+                '((pools . [((poolId . "plan")
+                             (meters . [((meterId . "five_hour")
+                                         (label . "5-hour limit"))]))])))))
+  (should-not (agent-shell--quota-headline nil)))
+
+(ert-deftest agent-shell--format-quota-reset-test ()
+  "Test `agent-shell--format-quota-reset' adds the day or date when needed."
+  (let ((now (agent-shell-tests--local-time 14 10)))
+    (should (equal (agent-shell--format-quota-reset
+                    (agent-shell-tests--local-time 14 15) now)
+                   "15:00"))
+    (should (equal (agent-shell--format-quota-reset
+                    (agent-shell-tests--local-time 16 20) now)
+                   "Wed 20:00"))
+    (should (equal (agent-shell--format-quota-reset
+                    (agent-shell-tests--local-time 31 16) now)
+                   "Dec 31 16:00"))))
+
+(ert-deftest agent-shell--format-usage-table-test ()
+  "Test `agent-shell--format-usage-table' lays out limits, then spend."
+  (let ((table (agent-shell--format-usage-table
+                (agent-shell--usage-sections
+                 (list (cons :quota (agent-shell--make-quota
+                                     (agent-shell-tests--quota-params))))
+                 (agent-shell-tests--local-time 14 10)))))
+    (should (equal (substring-no-properties table)
+                   "               used         resets
+5-hour limit    55%          15:00
+Weekly limit  ⚠ 82%      Wed 20:00
+Fable weekly     0%      Wed 20:00
+
+Extra usage     59%   Dec 31 16:00   $118.73 of $200"))
+    (should (eq (get-text-property 0 'face table) 'agent-shell-secondary))
+    (should (eq (get-text-property (string-search "⚠" table) 'face table)
+                'agent-shell-warning))
+    (should (equal (get-text-property (string-search "⚠" table) 'help-echo table)
+                   "warning")))
+  ;; The session shares the plan limits' columns, and drops cost when
+  ;; none was reported.
+  (should (equal (agent-shell--format-usage-table
+                  (agent-shell--usage-sections
+                   (list (cons :context-used 244000)
+                         (cons :context-size 1000000)
+                         (cons :cost-amount 8.9)
+                         (cons :cost-currency "USD")
+                         (cons :quota (list (list (cons :name "Weekly limit")
+                                                  (cons :used-percent 16)))))))
+                 "              context     cost
+Session         24.4%    $8.90
+
+                 used   resets
+Weekly limit      16%"))
+  (should (equal (agent-shell--format-usage-table
+                  (agent-shell--usage-sections
+                   (list (cons :context-used 244000)
+                         (cons :context-size 1000000))))
+                 "         context
+Session    24.4%"))
+  (should (equal (agent-shell--format-usage-table nil) "")))
+
+(ert-deftest agent-shell--quota-update-test ()
+  "Test quota/status_update is stored and only refreshes the last turn's usage."
+  (dolist (turn-ended '(nil t))
+    (let ((state (list (cons :quota nil)
+                       (cons :usage nil)
+                       (cons :usage-fragment-request-count (when turn-ended 3))
+                       (cons :request-count 3)
+                       (cons :last-activity-time nil)))
+          (acp-logging-enabled t)
+          (agent-shell-show-usage-at-turn-end t)
+          (fragments nil))
+      (cl-letf (((symbol-function 'agent-shell--update-fragment)
+                 (lambda (&rest args)
+                   (push args fragments)))
+                ((symbol-function 'shell-maker-busy)
+                 #'ignore))
+        (agent-shell--on-notification
+         :state state
+         :acp-notification `((method . "quota/status_update")
+                             (params . ,(agent-shell-tests--quota-params)))))
+      (should (equal (seq-map (lambda (meter) (map-elt meter :name))
+                              (map-elt state :quota))
+                     '("5-hour limit" "Weekly limit" "Fable weekly" "Extra usage")))
+      (if turn-ended
+          (progn
+            (should (= (length fragments) 1))
+            (should (equal (plist-get (car fragments) :block-id) "3-usage"))
+            (should (equal (substring-no-properties (plist-get (car fragments) :label-left))
+                           "Weekly limit: 82% ███████░"))
+            (should (plist-get (car fragments) :above-last-prompt)))
+        (should-not fragments)))))
+
+(ert-deftest agent-shell--usage-update-refreshes-last-turn-test ()
+  "Test usage_update refreshes the last turn's usage until the next turn."
+  (dolist (request-count '(3 4))
+    (let ((state (list (cons :quota nil)
+                       (cons :usage (list (cons :context-used 0)
+                                          (cons :context-size 0)))
+                       (cons :usage-fragment-request-count 3)
+                       (cons :request-count request-count)
+                       (cons :last-activity-time nil)))
+          (agent-shell-show-usage-at-turn-end t)
+          (fragments nil))
+      (cl-letf (((symbol-function 'agent-shell--update-header-and-mode-line)
+                 #'ignore)
+                ((symbol-function 'agent-shell--emit-event)
+                 #'ignore)
+                ((symbol-function 'agent-shell--update-fragment)
+                 (lambda (&rest args)
+                   (push args fragments)))
+                ((symbol-function 'shell-maker-busy)
+                 #'ignore))
+        (agent-shell--on-notification
+         :state state
+         :acp-notification '((method . "session/update")
+                             (params
+                              (update
+                               (sessionUpdate . "usage_update")
+                               (used . 6000)
+                               (size . 1000000))))))
+      (if (= request-count 3)
+          (should (equal (substring-no-properties (plist-get (car fragments) :label-left))
+                         "Context: 0.6% ░░░░░░░░"))
+        (should-not fragments)))))
+
+(ert-deftest agent-shell--update-usage-fragment-test ()
+  "Test the usage fragment follows `agent-shell-show-usage-at-turn-end'."
+  (dolist (show '(nil t))
+    (let ((agent-shell-show-usage-at-turn-end show)
+          (agent-shell-usage-expand-by-default t)
+          (fragment nil))
+      (cl-letf (((symbol-function 'agent-shell--update-fragment)
+                 (lambda (&rest args) (setq fragment args)))
+                ((symbol-function 'shell-maker-busy)
+                 #'ignore))
+        (agent-shell--update-usage-fragment
+         :state (list (cons :quota nil)
+                      (cons :usage (list (cons :context-used 6000)
+                                         (cons :context-size 1000000)))
+                      (cons :usage-fragment-request-count 2))))
+      (if show
+          (progn
+            (should (equal (plist-get fragment :block-id) "2-usage"))
+            (should (equal (substring-no-properties (plist-get fragment :label-left))
+                           "Context: 0.6% ░░░░░░░░"))
+            (should (equal (substring-no-properties (plist-get fragment :body))
+                           "           context
+Session     0.6%"))
+            (should (plist-get fragment :expanded)))
+        (should-not fragment))))
+  ;; Cost alone has no bar to summarize, so the label falls back to Usage.
+  (let ((agent-shell-show-usage-at-turn-end t)
+        (fragment nil))
+    (cl-letf (((symbol-function 'agent-shell--update-fragment)
+               (lambda (&rest args) (setq fragment args)))
+              ((symbol-function 'shell-maker-busy)
+               #'ignore))
+      (agent-shell--update-usage-fragment
+       :state (list (cons :quota nil)
+                    (cons :usage (list (cons :cost-amount 8.9)
+                                       (cons :cost-currency "USD")))
+                    (cons :usage-fragment-request-count 2))))
+    (should (equal (substring-no-properties (plist-get fragment :label-left))
+                   "Usage")))
+  ;; Nothing to show, no fragment.
+  (let ((agent-shell-show-usage-at-turn-end t)
+        (fragment nil))
+    (cl-letf (((symbol-function 'agent-shell--update-fragment)
+               (lambda (&rest args) (setq fragment args)))
+              ((symbol-function 'shell-maker-busy)
+               #'ignore))
+      (agent-shell--update-usage-fragment
+       :state (list (cons :quota nil)
+                    (cons :usage (list (cons :total-tokens 1500)))
+                    (cons :usage-fragment-request-count 2))))
+    (should-not fragment)))
+
+(ert-deftest agent-shell--update-usage-fragment-aligns-header-test ()
+  "Test a rendered plan usage header lines up with its columns."
+  (let ((agent-shell-show-usage-at-turn-end t)
+        (fragment nil))
+    (cl-letf (((symbol-function 'agent-shell--update-fragment)
+               (lambda (&rest args) (setq fragment args)))
+              ((symbol-function 'shell-maker-busy)
+               #'ignore))
+      (agent-shell--update-usage-fragment
+       :state (list (cons :quota (agent-shell--make-quota
+                                  (agent-shell-tests--quota-params)))
+                    (cons :usage nil)
+                    (cons :usage-fragment-request-count 1))))
+    (with-temp-buffer
+      (agent-shell-ui-update-fragment
+       (agent-shell-ui-make-fragment-model
+        :block-id "usage"
+        :label-left (plist-get fragment :label-left)
+        :label-right (plist-get fragment :label-right)
+        :body (plist-get fragment :body))
+       :expanded t)
+      (goto-char (point-min))
+      (let ((header-end (progn (search-forward "used") (current-column)))
+            (row-end (progn (search-forward "5-hour limit")
+                            (search-forward "%")
+                            (current-column))))
+        (should (= header-end row-end))))))
+
+(ert-deftest agent-shell--send-command-turn-end-plan-usage-test ()
+  "Test a finished turn's usage includes plan usage, and a cancelled one has none."
+  (dolist (stop-reason '("end_turn" "cancelled"))
+    (let ((captured-on-success nil)
+          (fragments nil)
+          (agent-shell--state (list (cons :buffer (current-buffer))
+                                    (cons :event-subscriptions nil)
+                                    (cons :client 'test-client)
+                                    (cons :session (list (cons :id "test-session") (cons :title nil)))
+                                    (cons :last-entry-type nil)
+                                    (cons :tool-calls nil)
+                                    (cons :usage (list (cons :total-tokens 0)))
+                                    (cons :quota (agent-shell--make-quota
+                                                  (agent-shell-tests--quota-params)))
+                                    (cons :usage-fragment-request-count nil)
+                                    (cons :idle-timer nil)))
+          (agent-shell-show-busy-indicator nil)
+          (agent-shell-show-usage-at-turn-end t))
+      (cl-letf (((symbol-function 'agent-shell--state)
+                 (lambda () agent-shell--state))
+                ((symbol-function 'agent-shell--send-request)
+                 (lambda (&rest args)
+                   (setq captured-on-success (plist-get args :on-success))))
+                ((symbol-function 'agent-shell--finish-output)
+                 (lambda (&rest _)))
+                ((symbol-function 'agent-shell--update-fragment)
+                 (lambda (&rest args) (push args fragments)))
+                ((symbol-function 'agent-shell--prompt-queue-process-next)
+                 (lambda (&rest _)))
+                ((symbol-function 'agent-shell--prompt-queue-display)
+                 (lambda (&rest _)))
+                ((symbol-function 'shell-maker-busy)
+                 (lambda () t)))
+        (agent-shell--send-command
+         :prompt "Hello"
+         :shell-buffer (current-buffer))
+        (funcall captured-on-success `((stopReason . ,stop-reason)))
+        (let ((usage (seq-find (lambda (fragment)
+                                 (string-suffix-p "-usage"
+                                                  (plist-get fragment :block-id)))
+                               fragments)))
+          (if (equal stop-reason "end_turn")
+              (progn
+                (should (string-match-p "Weekly limit" (plist-get usage :body)))
+                (should (equal (map-elt agent-shell--state :usage-fragment-request-count)
+                               (map-elt agent-shell--state :request-count))))
+            (should-not usage)
+            (should-not (map-elt agent-shell--state :usage-fragment-request-count))))))))
 
 (ert-deftest agent-shell--make-auth-status-test ()
   "Test `agent-shell--make-auth-status' skips accounts without a label."
@@ -12854,6 +13266,7 @@ unless the turn's end renders it there as well."
                                    (cons :last-entry-type nil)
                                    (cons :tool-calls nil)
                                    (cons :usage (list (cons :total-tokens 0)))
+                                   (cons :usage-fragment-request-count nil)
                                    (cons :idle-timer nil)))
          (agent-shell-show-busy-indicator nil)
          (agent-shell-show-usage-at-turn-end nil))

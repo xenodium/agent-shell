@@ -1671,7 +1671,9 @@ through to `acp-make-client')."
                            (cons :context-used 0)
                            (cons :context-size 0)
                            (cons :cost-amount 0.0)
-                           (cons :cost-currency nil)))))
+                           (cons :cost-currency nil)))
+        (cons :quota nil)
+        (cons :usage-fragment-request-count nil)))
 
 (defvar-local agent-shell--state
     (agent-shell--make-state))
@@ -4555,6 +4557,7 @@ Clears STATE's `:expanded-activity-group'."
             :acp-update (map-nested-elt acp-notification '(params update)))
            ;; Update header to reflect new context usage indicator
            (agent-shell--update-header-and-mode-line)
+           (agent-shell--refresh-usage-fragment :state state)
            (agent-shell--emit-event
             :event 'usage-update
             :data (list (cons :usage (map-elt state :usage))
@@ -4593,6 +4596,9 @@ Clears STATE's `:expanded-activity-group'."
           :event 'auth-status-update
           :data (list (cons :auth-status (map-elt state :auth-status))
                       (cons :meta (map-nested-elt acp-notification '(params _meta))))))
+        ((equal (map-elt acp-notification 'method) "quota/status_update")
+         (map-put! state :quota (agent-shell--make-quota (map-elt acp-notification 'params)))
+         (agent-shell--refresh-usage-fragment :state state))
         (acp-logging-enabled
          (agent-shell--update-fragment
           :state state
@@ -6446,6 +6452,40 @@ disturb any type-ahead the user entered while the shell bootstraps."
          :namespace-id "bootstrapping"
          :above-last-prompt t
          args))
+
+(cl-defun agent-shell--update-usage-fragment (&key state)
+  "Show STATE's usage after the turn in :usage-fragment-request-count.
+
+Shown when `agent-shell-show-usage-at-turn-end' is non-nil and
+`agent-shell-usage-format-function' returns something to show.
+Collapsed, it reads as `agent-shell--usage-headline', or \"Usage\" when
+that has nothing to show.
+
+For example:
+
+  ▶ Context: 27.4% ██░░░░░░ Weekly limit: 16% █░░░░░░░"
+  (when-let* ((agent-shell-show-usage-at-turn-end)
+              (usage (agent-shell--usage-with-quota state))
+              (body (funcall agent-shell-usage-format-function usage))
+              ((not (string-empty-p body))))
+    (agent-shell--update-fragment
+     :state state
+     :block-id (format "%s-usage" (map-elt state :usage-fragment-request-count))
+     :label-left (or (agent-shell--usage-headline usage)
+                     (propertize "Usage" 'font-lock-face 'agent-shell-section-heading))
+     ;; Fragments drop a body's leading two-space indent, which would
+     ;; shift an indented first line (a table header) left of its columns.
+     :body (concat "  " body)
+     :expanded agent-shell-usage-expand-by-default
+     :above-last-prompt (not (shell-maker-busy)))))
+
+(cl-defun agent-shell--refresh-usage-fragment (&key state)
+  "Update the last turn's usage fragment from STATE until the next turn starts.
+
+Usage and quota updates often land just after a turn ends."
+  (when-let* ((request-count (map-elt state :usage-fragment-request-count))
+              ((equal request-count (map-elt state :request-count))))
+    (agent-shell--update-usage-fragment :state state)))
 
 (defun agent-shell--tag-untagged-output (start end)
   "Mark chars in [START, END) as `field' `output', skipping tagged ones.
@@ -10723,18 +10763,10 @@ reads the buffer's prompt capabilities."
                      (agent-shell--save-usage :state (agent-shell--state) :acp-usage (map-elt acp-response 'usage)))
                    (let ((success (equal (map-elt acp-response 'stopReason)
                                          "end_turn")))
-                     ;; Display usage box at end of turn if enabled and data available
-                     (when (and success
-                                agent-shell-show-usage-at-turn-end
-                                (agent-shell--usage-has-data-p (map-elt (agent-shell--state) :usage)))
-                       (agent-shell--update-fragment
-                        :state (agent-shell--state)
-                        :block-id (format "%s-usage" (map-elt (agent-shell--state) :request-count))
-                        :label-left (propertize "Usage" 'font-lock-face 'agent-shell-section-heading)
-                        :body (funcall agent-shell-usage-format-function
-                                       (map-elt (agent-shell--state) :usage))
-                        :expanded agent-shell-usage-expand-by-default
-                        :create-new t))
+                     (when success
+                       (map-put! (agent-shell--state) :usage-fragment-request-count
+                                 (map-elt (agent-shell--state) :request-count))
+                       (agent-shell--update-usage-fragment :state (agent-shell--state)))
                      (unless success
                        (agent-shell--update-fragment
                         :state (agent-shell--state)
