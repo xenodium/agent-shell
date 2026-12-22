@@ -11478,7 +11478,9 @@ fragment) and `interrupted' (the running turn cancelled)."
         ;; A turn is running when the guards check, which is what lets the
         ;; steer go out at all.  BUSY is what the shell reports later, when
         ;; the agent's answer comes back.
-        (running t))
+        (running t)
+        ;; A steer is recorded in the input history before it is sent.
+        (comint-input-ring (make-ring 10)))
     (cl-letf (((symbol-function 'agent-shell--shell-buffer)
                (lambda (&rest _) (current-buffer)))
               ((symbol-function 'agent-shell--state)

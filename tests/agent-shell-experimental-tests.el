@@ -67,6 +67,23 @@ anything the user has typed and not submitted."
                            (agent-shell-experimental-tests--push
                             "A previous turn's output\n"))))
 
+;; Recorded before the request goes out, so it is there however the
+;; agent answers, including not at all.
+(ert-deftest agent-shell-experimental--send-steering-adds-to-input-history-test ()
+  "A steered prompt lands in the input history, without its properties."
+  (with-temp-buffer
+    (comint-mode)
+    (cl-letf (((symbol-function 'agent-shell--send-request) #'ignore)
+              ((symbol-function 'agent-shell--prompt-content-blocks)
+               (lambda (text) (list `((type . "text") (text . ,text))))))
+      (agent-shell-experimental--send-steering
+       :state '((:client . test-client)
+                (:session . ((:id . "test-session"))))
+       :prompt (propertize "just the filenames" 'face 'bold)))
+    (should (equal (ring-elements comint-input-ring)
+                   '("just the filenames")))
+    (should-not (text-properties-at 0 (ring-ref comint-input-ring 0)))))
+
 (provide 'agent-shell-experimental-tests)
 
 ;;; agent-shell-experimental-tests.el ends here

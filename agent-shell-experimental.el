@@ -60,6 +60,7 @@
 (declare-function agent-shell--update-fragment "agent-shell")
 (declare-function agent-shell--update-text "agent-shell")
 (declare-function agent-shell-interrupt "agent-shell")
+(declare-function comint-add-to-input-history "comint")
 (declare-function shell-maker-busy "shell-maker")
 (declare-function agent-shell-heartbeat-start "agent-shell-heartbeat")
 (declare-function agent-shell-heartbeat-stop "agent-shell-heartbeat")
@@ -235,9 +236,14 @@ Agents differ on which they answer with, so an unrecognised outcome, and
 a request that fails outright, are treated as a steer that did not land:
 reported in the shell, and the running turn interrupted.
 
+PROMPT goes into the input history first, as a submitted prompt does,
+so it can be recalled with \\[comint-previous-input] whatever the agent
+answers.
+
 Nothing here queues.  Queueing is `agent-shell-prompt-queue', and a steer
 turned into a queued prompt would reach the agent long after the user
 asked for it."
+  (comint-add-to-input-history (substring-no-properties prompt))
   (let ((content-blocks (agent-shell--prompt-content-blocks
                          (agent-shell--expand-truncated-regions prompt))))
     (agent-shell--send-request
