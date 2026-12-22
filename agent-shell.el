@@ -1212,10 +1212,10 @@ behavior explicitly."
                         :key-type symbol :value-type sexp))
   :group 'agent-shell)
 
-(defcustom agent-shell-session-restore-verbosity 'minimal
+(defcustom agent-shell-session-restore-verbosity 'first-last
   "How much prior context to show when restoring a session.
 
-  `minimal': Show only the session title (default).  Uses
+  `minimal': Show only the session title.  Uses
              `session/resume' when supported (no message replay),
              so restore is fast and quiet.
   `last':    Use `session/load' and render only the last prompt
@@ -1223,9 +1223,9 @@ behavior explicitly."
              When earlier turns exist, a `truncated history'
              separator is shown above the rendered turn.
   `first-last': Use `session/load' and render only the first and
-             last prompt turns.  When more than two turns exist,
-             a `truncated history' separator is shown between
-             them.
+             last prompt turns (default).  When more than two
+             turns exist, a `truncated history' separator is
+             shown between them.
   `full':    Use `session/load' and replay the entire conversation.
 
 `last', `first-last', and `full' all require the agent to
