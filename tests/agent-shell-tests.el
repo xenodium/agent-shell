@@ -7922,6 +7922,18 @@ interaction (e.g. \"1/2\" after switching to the latest interaction)."
       (kill-buffer viewport-buffer)
       (kill-buffer shell-buffer))))
 
+(ert-deftest agent-shell-viewport--position-without-shell-buffer-test ()
+  "Test `agent-shell-viewport--position' returns nil without a shell buffer."
+  (let ((viewport-buffer (generate-new-buffer " *agent-shell killed shell* [viewport]")))
+    (unwind-protect
+        (with-current-buffer viewport-buffer
+          (cl-letf (((symbol-function 'agent-shell-viewport--update-header)
+                     (lambda () nil)))
+            (agent-shell-viewport-view-mode))
+          (should-not (agent-shell-viewport--shell-buffer))
+          (should-not (agent-shell-viewport--position :force-refresh t)))
+      (kill-buffer viewport-buffer))))
+
 (ert-deftest agent-shell-viewport--initialize-overrides-prompt-font-lock-face-test ()
   "The echoed viewport prompt must override copied input font-lock faces."
   (let ((agent-shell-header-style 'text)
