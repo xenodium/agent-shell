@@ -41,6 +41,8 @@
 ;;   image       `![alt](url)'            `display' property carries image
 ;;                 (`(<url>)' also OK — angle brackets allow spaces in the url)
 ;;   image path  bare image path on a line  same as `![alt](url)' (no markup)
+;;   image link  `[title](url)' alone     same as `![alt](url)' when url is
+;;                 on a line               a local image or document
 ;;   document    `![alt](x.pdf)' or a bare  first page shown as an image (see
 ;;                 document path on a line  `agent-shell-markdown-document-preview-handlers'),
 ;;                                         RET opens the document
@@ -563,6 +565,11 @@ block is left as literal text."
            :image-cache-directory image-cache-directory
            :complete (or force complete))
           (agent-shell-markdown--replace-image-file-paths
+           :avoid-ranges avoid-ranges
+           :image-cache-directory image-cache-directory)
+          ;; After the link pass, which leaves the link's target on its
+          ;; title for this pass to find.
+          (agent-shell-markdown--replace-image-link-lines
            :avoid-ranges avoid-ranges
            :image-cache-directory image-cache-directory))
         ;; After the markup passes, so a URL already consumed as a
@@ -1766,66 +1773,133 @@ renders the image in place of that text, and one containing just
                  (path-end (match-end 1))
                  (raw (buffer-substring-no-properties path-start path-end))
                  (resolved (agent-shell-markdown--resolve-image-url raw)))
-            (if-let* ((resolved)
-                      (image-path (agent-shell-markdown--displayable-image-path
-                                   :path resolved
-                                   :image-cache-directory image-cache-directory)))
-              (let* ((setting (if (image-supported-file-p resolved)
-                                  'default
-                                'document))
-                     (max-width (agent-shell-markdown--setting-max-width setting))
-                     (image (create-image
-                             image-path nil nil
-                             :max-width max-width
-                             ;; A document fits a square (see
-                             ;; `agent-shell-markdown-document-max-size').
-                             :max-height (when (eq setting 'document)
-                                           max-width)))
-                     (open-action (agent-shell-markdown--preview-open-action resolved))
-                     (image-keymap (agent-shell-markdown--make-ret-binding-map
-                                    open-action)))
-                (image-flush image t)
-                (put-text-property path-start path-end 'display image)
-                (put-text-property path-start path-end 'keymap image-keymap)
-                ;; Nothing about a displayed image says it's actionable, so
-                ;; echo what its keys do as the cursor enters.
-                (agent-shell-markdown--put-hint-sensor
-                 path-start path-end
-                 (lambda ()
-                   (agent-shell-markdown--image-hint
-                    :action open-action
-                    :keymap image-keymap
-                    :file resolved)))
-                ;; The mouse gets the same wording without a key in it.
-                ;; Resizing is left out: it's keys-only.
-                (put-text-property path-start path-end 'help-echo
-                                   (concat "Open: " (abbreviate-file-name resolved)))
-                ;; A hand pointer when over is enough. No need for `mouse-face'.
-                (put-text-property path-start path-end 'pointer 'hand)
-                ;; A bare-path image is sized by the default
-                ;; `agent-shell-markdown-image-max-width' (or
-                ;; `agent-shell-markdown-document-max-size' for a
-                ;; document), so mark it for
-                ;; `agent-shell-markdown-rerender-images' to re-read live.
-                (put-text-property path-start path-end
-                                   'agent-shell-markdown-image-width-ratio
-                                   setting)
-                (when (eq setting 'document)
-                  ;; So a reset knows which setting it goes back to.
-                  (put-text-property path-start path-end
-                                     'agent-shell-markdown-image-document t))
-                (put-text-property
-                 path-start path-end 'agent-shell-markdown-image-window-width
-                 (agent-shell-markdown--displayed-window-width))
-                (add-text-properties path-start path-end
-                                     '(agent-shell-markdown-frozen t
-                                                                   agent-shell-markdown-preview t
-                                                                   rear-nonsticky (agent-shell-markdown-frozen
-                                                                                   agent-shell-markdown-preview))))
+            (when (and resolved
+                       (not (agent-shell-markdown--show-file-preview
+                             :start path-start :end path-end :path resolved
+                             :image-cache-directory image-cache-directory)))
               ;; Nothing to show in place, but a path standing on a line of
               ;; its own names a file to open all the same.
-              (when resolved
-                (agent-shell-markdown--linkify-url path-start path-end))))))))))
+              (agent-shell-markdown--linkify-url path-start path-end)))))))))
+
+(cl-defun agent-shell-markdown--replace-image-link-lines (&key avoid-ranges image-cache-directory)
+  "Render lines holding only a link to a local image as that image.
+
+A line that is solely a rendered `[title](url)' link (see
+`agent-shell-markdown--replace-links') to a local image, or to a
+document one of `agent-shell-markdown-document-preview-handlers'
+takes, gets the same treatment as a bare path line (see
+`agent-shell-markdown--replace-image-file-paths'): the title stays in
+the buffer, displayed as the image, and RET opens the file.  Agents
+often present a file they produced this way, where `![alt](url)'
+markup would have been the image.  A link passing by in prose stays a
+link, as does a remote (http) one, which is not fetched without
+explicit image markup asking for it.  Links inside any of
+AVOID-RANGES, or already carrying a `display' (such as a tracking
+label), are left alone.  A path on a remote host, such as over TRAMP,
+is shown from a copy in IMAGE-CACHE-DIRECTORY (see
+`agent-shell-markdown--show-file-preview').
+
+For example, a buffer line containing just
+`[logo.png](file:///abs/logo.png)' renders the image in place of
+\"logo.png\"."
+  (let ((start (point-min)))
+    (while (setq start (text-property-not-all
+                        start (point-max) 'agent-shell-markdown-url nil))
+      (let ((end (next-single-property-change
+                  start 'agent-shell-markdown-url nil (point-max))))
+        (when-let* ((url (get-text-property start 'agent-shell-markdown-url))
+                    ((not (string-match-p "\\`https?://" url)))
+                    ((not (text-property-not-all start end 'display nil)))
+                    ((save-excursion
+                       (goto-char start)
+                       (skip-chars-backward " \t")
+                       (bolp)))
+                    ((save-excursion
+                       (goto-char end)
+                       (skip-chars-forward " \t")
+                       (eolp)))
+                    ((not (agent-shell-markdown-in-avoid-range-p
+                           start end avoid-ranges)))
+                    (path (agent-shell-markdown--resolve-image-url url))
+                    ((agent-shell-markdown--show-file-preview
+                      :start start :end end :path path
+                      :image-cache-directory image-cache-directory)))
+          ;; The image hides the title, so its link face would only
+          ;; underline the image.
+          (remove-text-properties start end '(face nil font-lock-face nil)))
+        (setq start end)))))
+
+(cl-defun agent-shell-markdown--show-file-preview (&key start end path image-cache-directory)
+  "Return non-nil after displaying PATH's image over [START, END).
+
+PATH is a resolved file.  When it is image-supported, or a document
+one of `agent-shell-markdown-document-preview-handlers' takes (shown
+by its first page, see `agent-shell-markdown--displayable-image-path'),
+and a graphical display is available, the text is left in place
+carrying a `display' property with the image and a keymap that opens
+PATH, whose key is echoed along with the resizing ones as the cursor
+enters the image (see `agent-shell-markdown--image-hint').  A path on
+a remote host, such as over TRAMP, is shown from a copy in
+IMAGE-CACHE-DIRECTORY.  Returns nil, leaving the text untouched, when
+there is nothing to show.
+
+For example, with [START, END) spanning a line's \"/abs/img.png\",
+returns t and that text displays as the image."
+  (when-let* ((image-path (agent-shell-markdown--displayable-image-path
+                           :path path
+                           :image-cache-directory image-cache-directory)))
+    (let* ((setting (if (image-supported-file-p path)
+                        'default
+                      'document))
+           (max-width (agent-shell-markdown--setting-max-width setting))
+           (image (create-image
+                   image-path nil nil
+                   :max-width max-width
+                   ;; A document fits a square (see
+                   ;; `agent-shell-markdown-document-max-size').
+                   :max-height (when (eq setting 'document)
+                                 max-width)))
+           (open-action (agent-shell-markdown--preview-open-action path))
+           (image-keymap (agent-shell-markdown--make-ret-binding-map
+                          open-action)))
+      (image-flush image t)
+      (put-text-property start end 'display image)
+      (put-text-property start end 'keymap image-keymap)
+      ;; Nothing about a displayed image says it's actionable, so
+      ;; echo what its keys do as the cursor enters.
+      (agent-shell-markdown--put-hint-sensor
+       start end
+       (lambda ()
+         (agent-shell-markdown--image-hint
+          :action open-action
+          :keymap image-keymap
+          :file path)))
+      ;; The mouse gets the same wording without a key in it.
+      ;; Resizing is left out: it's keys-only.
+      (put-text-property start end 'help-echo
+                         (concat "Open: " (abbreviate-file-name path)))
+      ;; A hand pointer when over is enough. No need for `mouse-face'.
+      (put-text-property start end 'pointer 'hand)
+      ;; Sized by the default `agent-shell-markdown-image-max-width' (or
+      ;; `agent-shell-markdown-document-max-size' for a document), so
+      ;; mark it for `agent-shell-markdown-rerender-images' to re-read
+      ;; live.
+      (put-text-property start end
+                         'agent-shell-markdown-image-width-ratio
+                         setting)
+      (when (eq setting 'document)
+        ;; So a reset knows which setting it goes back to.
+        (put-text-property start end
+                           'agent-shell-markdown-image-document t))
+      (put-text-property
+       start end 'agent-shell-markdown-image-window-width
+       (agent-shell-markdown--displayed-window-width))
+      (add-text-properties start end
+                           '(agent-shell-markdown-frozen t
+                                                         agent-shell-markdown-preview t
+                                                         rear-nonsticky (agent-shell-markdown-frozen
+                                                                         agent-shell-markdown-preview)))
+      t)))
 
 (cl-defun agent-shell-markdown--style-dividers (&key avoid-ranges)
   "Render `---' / `***' / `___' horizontal-rule lines as styled rules.

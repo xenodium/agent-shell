@@ -872,6 +872,57 @@ for the next line to stream in."
                            echoed))))
       (delete-file image-file))))
 
+(ert-deftest agent-shell-markdown-image-link-line-renders-image ()
+  ;; A link to a local image standing alone on its line renders as the
+  ;; image, while the same link inside prose stays a link.
+  (let ((image-file (make-temp-file "agent-shell-test" nil ".svg")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _d) t))
+                  ((symbol-function 'image-supported-file-p) (lambda (_f) t))
+                  ((symbol-function 'create-image)
+                   (lambda (&rest _) '(image :type svg :fake t)))
+                  ((symbol-function 'image-flush) (lambda (&rest _) nil)))
+          (with-temp-buffer
+            (insert (format "Here it is:
+
+[logo](file://%s)
+
+see [logo](file://%s) too
+"
+                            image-file image-file))
+            (agent-shell-markdown-replace-markup :render-images t)
+            (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                           "Here it is:
+
+logo
+
+see logo too
+"))
+            (goto-char (point-min))
+            (search-forward "logo")
+            (let ((pos (match-beginning 0)))
+              (should (eq 'image (car-safe (get-text-property pos 'display))))
+              (should (null (get-text-property pos 'face)))
+              (should (equal (format "[logo](file://%s)" image-file)
+                             (get-text-property pos 'agent-shell-markdown-source))))
+            (search-forward "logo")
+            (let ((pos (match-beginning 0)))
+              (should (null (get-text-property pos 'display)))
+              (should (get-text-property pos 'agent-shell-markdown-url)))))
+      (delete-file image-file))))
+
+(ert-deftest agent-shell-markdown-image-link-line-non-image-stays-link ()
+  ;; A link alone on its line to a file with nothing to preview stays a link.
+  (let ((file (make-temp-file "agent-shell-test" nil ".el")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _d) t)))
+          (with-temp-buffer
+            (insert (format "[notes](file://%s)\n" file))
+            (agent-shell-markdown-replace-markup :render-images t)
+            (should (null (get-text-property (point-min) 'display)))
+            (should (get-text-property (point-min) 'agent-shell-markdown-url))))
+      (delete-file file))))
+
 (ert-deftest agent-shell-markdown-remote-image-link-hints-open-key ()
   ;; A remote image that falls back to a link hints like any other link.
   (let ((rendered (agent-shell-markdown-convert
