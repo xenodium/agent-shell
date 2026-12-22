@@ -6014,6 +6014,51 @@ A decorator returning nil or erroring leaves the request unchanged."
           (should (assq :session-id model))
           (should-not (map-elt model :session-id)))))))
 
+;; Session title and custom header style
+
+(ert-deftest agent-shell--make-header-model-includes-session-title-test ()
+  "Test `agent-shell--make-header-model' includes :session-title."
+  (with-temp-buffer
+    (setq-local agent-shell--state
+                `((:agent-config . ((:buffer-name . "Claude Code")
+                                    (:icon-name . nil)))
+                  (:session . ((:id . "test-session-id")
+                               (:title . "Fix flaky tests")))))
+    (cl-letf (((symbol-function 'agent-shell--context-usage-indicator)
+               (lambda () nil))
+              ((symbol-function 'agent-shell--busy-indicator-frame)
+               (lambda () nil)))
+      (should (equal (map-elt (agent-shell--make-header-model agent-shell--state)
+                              :session-title)
+                     "Fix flaky tests")))))
+
+(ert-deftest agent-shell--make-header-function-style-test ()
+  "Test a function `agent-shell-header-style' renders a copy of the model."
+  (with-temp-buffer
+    (setq-local agent-shell--state
+                `((:agent-config . ((:buffer-name . "Claude Code")
+                                    (:icon-name . nil)))
+                  (:session . ((:id . "test-session-id")
+                               (:title . "Fix flaky tests")))))
+    (cl-letf (((symbol-function 'agent-shell--context-usage-indicator)
+               (lambda () nil))
+              ((symbol-function 'agent-shell--busy-indicator-frame)
+               (lambda () nil))
+              ((symbol-function 'agent-shell--session-id-indicator)
+               (lambda () nil)))
+      (let ((model (agent-shell--make-header-model agent-shell--state))
+            (agent-shell--header-cache nil)
+            (agent-shell-header-style
+             (lambda (header-model)
+               (setf (map-elt header-model :project-name) "changed")
+               (concat (map-elt header-model :buffer-name) " ➤ "
+                       (map-elt header-model :session-title)))))
+        (should (equal "Claude Code ➤ Fix flaky tests"
+                       (substring-no-properties
+                        (agent-shell--render-header-model model))))
+        ;; The caller's model is left untouched.
+        (should-not (equal (map-elt model :project-name) "changed"))))))
+
 (ert-deftest agent-shell--make-header-text-includes-session-id-test ()
   "Test `agent-shell--make-header' text mode includes session ID."
   (with-temp-buffer

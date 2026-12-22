@@ -797,10 +797,33 @@ Can be one of:
 
  \\='graphical: Display header with icon and styled text.
  \\='text: Display simple text-only header.
- nil: Display no header."
+ nil: Display no header.
+ A function: Called with a header model alist, returning the
+   `header-line-format' to display (or nil for none).
+
+The header model alist holds the header's inputs, including
+:buffer-name, :icon-name, :model-name, :thought-level-name,
+:mode-name, :project-name, :session-id, :session-title,
+:context-indicator, :cost-indicator, :busy-indicator-frame,
+:position, :status, :key-hints and :width.  Headers are cached
+per model, so the function should rely on the model alone.
+
+For example, a minimal header showing the agent and session title:
+
+  (setq agent-shell-header-style
+        (lambda (header-model)
+          (concat \" \"
+                  (propertize (map-elt header-model :buffer-name)
+                              \='face \='agent-shell-buffer-name)
+                  (when (map-elt header-model :session-title)
+                    (concat \" ➤ \"
+                            (propertize (map-elt header-model :session-title)
+                                        \='face \='agent-shell-session-title)))
+                  (map-elt header-model :busy-indicator-frame))))"
   :type '(choice (const :tag "Graphical" graphical)
                  (const :tag "Text only" text)
-                 (const :tag "No header" nil))
+                 (const :tag "No header" nil)
+                 (function :tag "Custom function"))
   :group 'agent-shell)
 
 (defcustom agent-shell-show-session-id nil
@@ -6256,6 +6279,10 @@ variable (see makunbound)"))
        :on-event #'agent-shell--refresh-buffer-name)
       (agent-shell-subscribe-to
        :shell-buffer shell-buffer
+       :event 'session-title-changed
+       :on-event #'agent-shell--refresh-headers)
+      (agent-shell-subscribe-to
+       :shell-buffer shell-buffer
        :event 'status-changed
        :on-event #'agent-shell--refresh-buffer-name)
       ;; Kick off ACP session bootstrapping.  `new-deferred' (deprecated)
@@ -7254,6 +7281,7 @@ defaulting to the frame width."
     (:more-config-option-count . ,(length (agent-shell--more-config-options state)))
     (:project-name . ,(agent-shell--project-name))
     (:session-id . ,(agent-shell--session-id-indicator))
+    (:session-title . ,(map-nested-elt state '(:session :title)))
     (:width . ,(or width (frame-pixel-width)))
     (:font-height . ,(frame-char-height))
     (:font-family . ,(face-attribute 'default :family))
@@ -7378,7 +7406,12 @@ keeps entries fresh."
       (setq agent-shell--header-cache (make-hash-table :test #'equal)))
     (let ((cache-key (agent-shell--header-cache-key header-model)))
       (or (map-elt agent-shell--header-cache cache-key)
-          (let ((header (agent-shell--render-header-model-uncached header-model)))
+          (let ((header (if (functionp agent-shell-header-style)
+                            ;; A copy, so the function can't alter the
+                            ;; cached last model.
+                            (funcall agent-shell-header-style
+                                     (copy-alist header-model))
+                          (agent-shell--render-header-model-uncached header-model))))
             (map-put! agent-shell--header-cache cache-key header)
             header)))))
 
@@ -7754,8 +7787,20 @@ everything and clear the render cache."
                                (:thought-level . ,(key-description (where-is-internal
                                                                     'agent-shell-set-session-thought-level
                                                                     agent-shell-mode-map t)))))))))
-  (when (memq agent-shell-header-style '(text none nil))
+  (unless (eq agent-shell-header-style 'graphical)
     (force-mode-line-update)))
+
+(defun agent-shell--refresh-headers (&optional _event)
+  "Rebuild the headers of the current shell and its viewport, if any.
+
+Runs on `session-title-changed', so a custom `agent-shell-header-style'
+function showing :session-title follows renames."
+  (agent-shell--update-header-and-mode-line)
+  (when-let* ((viewport-buffer (agent-shell-viewport--buffer
+                                :shell-buffer (current-buffer)
+                                :existing-only t)))
+    (with-current-buffer viewport-buffer
+      (agent-shell-viewport--update-header))))
 
 (defun agent-shell--header-model-refresh-frame (model)
   "Return a copy of MODEL with its busy-indicator frame refreshed.
