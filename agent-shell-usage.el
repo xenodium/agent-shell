@@ -287,6 +287,28 @@ For example:
                                  (agent-shell--quota-headline (map-elt usage :quota))))))
     (string-join parts " ")))
 
+(defun agent-shell--usage-needs-body-p (usage)
+  "Return non-nil if the usage fragment needs a body to show all of USAGE.
+
+`agent-shell--usage-headline' shows the context and the most used plan
+limit.  The table from `agent-shell-usage-multiline-format' only adds
+to that when USAGE has a cost, another limit or a reset time.  Custom
+`agent-shell-usage-format-function' output always needs a body.
+
+For example, context alone returns nil, and context with a cost or
+with a limit that resets returns non-nil."
+  (or (not (eq agent-shell-usage-format-function
+               #'agent-shell-usage-multiline-format))
+      (> (or (map-elt usage :cost-amount) 0) 0)
+      (seq-some (lambda (meter)
+                  (or (not (eq meter (agent-shell--quota-top-meter (map-elt usage :quota))))
+                      (map-elt meter :resets-at)))
+                (seq-filter (lambda (meter)
+                              (or (map-elt meter :used-percent)
+                                  (map-elt meter :limit)
+                                  (map-elt meter :description)))
+                            (map-elt usage :quota)))))
+
 (defun agent-shell--usage-context-face (percent)
   "Return the face for PERCENT of the context used, or nil while it is low.
 

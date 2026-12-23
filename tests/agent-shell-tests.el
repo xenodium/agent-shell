@@ -3083,10 +3083,37 @@ Cost          $8.90"))
             (should (equal (plist-get fragment :block-id) "2-usage"))
             (should (equal (substring-no-properties (plist-get fragment :label-left))
                            "Context: 0.6% ░░░░░░░░"))
-            (should (equal (substring-no-properties (plist-get fragment :body))
-                           "Context  0.6% ░░░░░░░░"))
+            ;; The table would only repeat the label.
+            (should-not (plist-get fragment :body))
             (should (plist-get fragment :expanded)))
         (should-not fragment))))
+  ;; A cost the label doesn't show keeps the table, and so does a custom
+  ;; format function, whatever the label covers.
+  (dolist (case `((,(list (cons :context-used 6000)
+                          (cons :context-size 1000000)
+                          (cons :cost-amount 8.9)
+                          (cons :cost-currency "USD"))
+                   agent-shell-usage-multiline-format
+                   "Context  0.6% ░░░░░░░░
+
+Cost     $8.90")
+                  (,(list (cons :context-used 6000)
+                          (cons :context-size 1000000))
+                   ,(lambda (_usage) "custom")
+                   "custom")))
+    (let ((agent-shell-show-usage-at-turn-end t)
+          (agent-shell-usage-format-function (nth 1 case))
+          (fragment nil))
+      (cl-letf (((symbol-function 'agent-shell--update-fragment)
+                 (lambda (&rest args) (setq fragment args)))
+                ((symbol-function 'shell-maker-busy)
+                 #'ignore))
+        (agent-shell--update-usage-fragment
+         :state (list (cons :quota nil)
+                      (cons :usage (nth 0 case))
+                      (cons :usage-fragment-request-count 2))))
+      (should (equal (substring-no-properties (plist-get fragment :body))
+                     (nth 2 case)))))
   ;; Cost alone has no bar to summarize, so the label falls back to Usage.
   (let ((agent-shell-show-usage-at-turn-end t)
         (fragment nil))
@@ -3113,6 +3140,36 @@ Cost          $8.90"))
                     (cons :usage (list (cons :total-tokens 1500)))
                     (cons :usage-fragment-request-count 2))))
     (should-not fragment)))
+
+(ert-deftest agent-shell--usage-needs-body-p-test ()
+  "Test `agent-shell--usage-needs-body-p' spots what the label leaves out."
+  (let ((agent-shell-usage-format-function #'agent-shell-usage-multiline-format))
+    (should-not (agent-shell--usage-needs-body-p
+                 (list (cons :context-used 6000) (cons :context-size 1000000))))
+    ;; Meters without a percentage, spend or description don't show anywhere.
+    (should-not (agent-shell--usage-needs-body-p
+                 (list (cons :context-size 1000000)
+                       (cons :quota (list (list (cons :name "5-hour limit")))))))
+    (should-not (agent-shell--usage-needs-body-p
+                 (list (cons :quota (list (list (cons :name "Weekly limit")
+                                                (cons :used-percent 16)))))))
+    (should (agent-shell--usage-needs-body-p
+             (list (cons :context-size 1000000) (cons :cost-amount 8.9))))
+    (should (agent-shell--usage-needs-body-p
+             (list (cons :quota (list (list (cons :name "Weekly limit")
+                                            (cons :used-percent 16)
+                                            (cons :resets-at (current-time))))))))
+    (should (agent-shell--usage-needs-body-p
+             (list (cons :quota (list (list (cons :name "5-hour limit")
+                                            (cons :used-percent 2))
+                                      (list (cons :name "Weekly limit")
+                                            (cons :used-percent 16)))))))
+    (should (agent-shell--usage-needs-body-p
+             (list (cons :quota (list (list (cons :name "Extra usage")
+                                            (cons :description "Disabled by your organization"))))))))
+  (let ((agent-shell-usage-format-function (lambda (_usage) "custom")))
+    (should (agent-shell--usage-needs-body-p
+             (list (cons :context-used 6000) (cons :context-size 1000000))))))
 
 (ert-deftest agent-shell--send-command-turn-end-plan-usage-test ()
   "Test a finished turn's usage includes plan usage, and a cancelled one has none."

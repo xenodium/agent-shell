@@ -6459,7 +6459,8 @@ disturb any type-ahead the user entered while the shell bootstraps."
 Shown when `agent-shell-show-usage-at-turn-end' is non-nil and
 `agent-shell-usage-format-function' returns something to show.
 Collapsed, it reads as `agent-shell--usage-headline', or \"Usage\" when
-that has nothing to show.
+that has nothing to show.  The body is left out when it would only
+repeat the headline (see `agent-shell--usage-needs-body-p').
 
 For example:
 
@@ -6473,7 +6474,8 @@ For example:
      :block-id (format "%s-usage" (map-elt state :usage-fragment-request-count))
      :label-left (or (agent-shell--usage-headline usage)
                      (propertize "Usage" 'font-lock-face 'agent-shell-section-heading))
-     :body body
+     :body (when (agent-shell--usage-needs-body-p usage)
+             body)
      :expanded agent-shell-usage-expand-by-default
      :above-last-prompt (not (shell-maker-busy)))))
 
