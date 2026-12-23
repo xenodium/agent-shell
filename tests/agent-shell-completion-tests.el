@@ -98,16 +98,22 @@ exit function runs, so these start from that state."
       (kill-buffer shell))))
 
 (ert-deftest agent-shell-completion-command-mid-input-test ()
-  "Agents only recognize a command as a message's very first character.
-Anything ahead of the /, including whitespace and earlier lines of a
-multi-line prompt, makes it plain text."
+  "Only opt-in completion allows a slash after earlier input."
   (let ((shell (agent-shell-completion-tests--make-shell)))
     (unwind-protect
-        (dolist (input '("  /he" "summarize /he" "summarize\n/he"))
+        (progn
+          (dolist (input '("  /he" "summarize /he" "summarize\n/he"))
+            (with-temp-buffer
+              (setq-local agent-shell-completion--shell-buffer shell)
+              (insert input)
+              (should-not (agent-shell--command-completion-at-point))
+              (let ((agent-shell-command-completion-position 'anywhere))
+                (should (agent-shell--command-completion-at-point)))))
           (with-temp-buffer
             (setq-local agent-shell-completion--shell-buffer shell)
-            (insert input)
-            (should-not (agent-shell--command-completion-at-point))))
+            (let ((agent-shell-command-completion-position 'anywhere))
+              (insert "summarize src/he")
+              (should-not (agent-shell--command-completion-at-point)))))
       (kill-buffer shell))))
 
 (ert-deftest agent-shell-completion-command-after-shell-prompt-test ()
@@ -140,9 +146,11 @@ is where output begins rather than where typing begins."
           (setq-local comint-last-prompt (cons (copy-marker (- (point) 6))
                                                (copy-marker (point))))
           (save-excursion
-            (insert (propertize "Thinking..." 'field 'output)))
+            (insert (propertize "Thinking... " 'field 'output)))
           (insert "/he")
-          (should-not (agent-shell--command-completion-at-point)))
+          (should-not (agent-shell--command-completion-at-point))
+          (let ((agent-shell-command-completion-position 'anywhere))
+            (should-not (agent-shell--command-completion-at-point))))
       (kill-buffer shell))))
 
 (ert-deftest agent-shell-completion-setup-queued-prompt-test ()
