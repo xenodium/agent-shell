@@ -3413,6 +3413,8 @@ Flow:
     (map-put! (agent-shell--state) :request-count
               ;; TODO: Make public in shell-maker.
               (shell-maker--current-request-id))
+    ;; A prompted session becomes restorable.
+    (agent-shell--schedule-save-sessions)
     (map-put! (agent-shell--state) :last-activity-time (current-time))
     (cond ((not (map-elt (agent-shell--state) :client))
            ;; Needs a client
@@ -6102,6 +6104,11 @@ Please use 'agent-shell-prompt-busy-frames and unbind old
 variable (see makunbound)"))
   (agent-shell--validate-session-strategy
    (or session-strategy agent-shell-session-strategy))
+  ;; Before this shell's session is saved over them.  Restored shells
+  ;; are left in the background, this shell being the one asked for.
+  (save-current-buffer
+    (save-window-excursion
+      (agent-shell--offer-saved-sessions)))
   (let* ((shell-maker-config (agent-shell--make-shell-maker-config
                               :prompt (map-elt config :shell-prompt)
                               :prompt-regexp (map-elt config :shell-prompt-regexp)))
@@ -6203,6 +6210,7 @@ variable (see makunbound)"))
       (add-hook 'xref-backend-functions #'agent-shell-markdown-xref-backend nil t)
       (agent-shell--update-header-and-mode-line)
       (add-hook 'kill-buffer-hook #'agent-shell--clean-up nil t)
+      (add-hook 'kill-buffer-hook #'agent-shell--schedule-save-sessions nil t)
       (add-hook 'kill-buffer-query-functions
                 #'agent-shell--prompt-queue-confirm-kill-buffer nil t)
       (add-hook 'kill-emacs-query-functions
@@ -9263,7 +9271,9 @@ Falls back to latest session in batch mode (e.g. tests)."
                       :acp-session-id acp-session-id))
   (agent-shell--save-config-options
    :state agent-shell--state
-   :acp-config-options (map-elt acp-response 'configOptions)))
+   :acp-config-options (map-elt acp-response 'configOptions))
+  ;; A resumed or loaded session becomes restorable.
+  (agent-shell--schedule-save-sessions))
 
 (defun agent-shell--create-bootstrapping-placeholders (state)
   "Create placeholder fragments in STATE's `bootstrapping' namespace.

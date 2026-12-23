@@ -73,7 +73,7 @@ Used means resumed into the shell, or prompted from it."
       (seq-do #'kill-buffer (list loadable resumable unsupported no-session
                                   unprompted resumed-another)))))
 
-(ert-deftest agent-shell--save-sessions-on-exit-test ()
+(ert-deftest agent-shell--save-sessions-test ()
   "Test saving writes restorable sessions, and deletes the file without any."
   (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
          (noninteractive nil)
@@ -85,7 +85,7 @@ Used means resumed into the shell, or prompted from it."
          (shells (list restorable unsupported)))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells)))
-          (agent-shell--save-sessions-on-exit)
+          (agent-shell--save-sessions)
           (should (equal (agent-shell--read-saved-sessions agent-shell--saved-sessions-file)
                          `(((:identifier . test)
                             (:session-id . "restorable")
@@ -93,13 +93,13 @@ Used means resumed into the shell, or prompted from it."
                             (:buffer-name . ,(buffer-name restorable))
                             (:fixed-name . nil)))))
           (setq shells (list unsupported))
-          (agent-shell--save-sessions-on-exit)
+          (agent-shell--save-sessions)
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
       (seq-do #'kill-buffer (list restorable unsupported))
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
 
-(ert-deftest agent-shell--save-sessions-on-exit-batch-test ()
+(ert-deftest agent-shell--save-sessions-batch-test ()
   "Test saving is skipped in batch mode."
   (let ((agent-shell--saved-sessions-file
          (expand-file-name "sessions.eld" (make-temp-file "sessions" t)))
@@ -110,9 +110,54 @@ Used means resumed into the shell, or prompted from it."
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-buffers)
                    (lambda () (list shell))))
-          (agent-shell--save-sessions-on-exit)
+          (agent-shell--save-sessions)
           (should-not (file-exists-p agent-shell--saved-sessions-file)))
       (kill-buffer shell))))
+
+(ert-deftest agent-shell--schedule-save-sessions-test ()
+  "Test scheduled saves run once, leaving out killed shells.
+
+Once Emacs is exiting, the sessions saved on exit are kept."
+  (let* ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (noninteractive nil)
+         (agent-shell--emacs-exiting nil)
+         (agent-shell--save-sessions-timer nil)
+         (kept (agent-shell-session-restore-tests--make-shell
+                :session-id "kept" :supports-session-load t :request-count 1))
+         (killed (agent-shell-session-restore-tests--make-shell
+                  :session-id "killed" :supports-session-load t :request-count 1))
+         (shells (list kept killed))
+         (scheduled nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () shells))
+                  ((symbol-function 'run-at-time)
+                   (lambda (_time _repeat function)
+                     (push function scheduled)
+                     'timer)))
+          (cl-flet ((saved-ids ()
+                      (seq-map (lambda (session) (map-elt session :session-id))
+                               (agent-shell--read-saved-sessions
+                                agent-shell--saved-sessions-file))))
+            (agent-shell--save-sessions)
+            (setq shells (list kept))
+            (agent-shell--schedule-save-sessions)
+            (agent-shell--schedule-save-sessions)
+            (should (= (seq-length scheduled) 1))
+            ;; Nothing saved until the timer runs.
+            (should (equal (saved-ids) '("kept" "killed")))
+            (funcall (pop scheduled))
+            (should (equal (saved-ids) '("kept")))
+            (should-not agent-shell--save-sessions-timer)
+            ;; Exiting saves every shell, and killing them after keeps them.
+            (setq shells (list kept killed))
+            (agent-shell--save-sessions-on-exit)
+            (setq shells (list kept))
+            (agent-shell--schedule-save-sessions)
+            (funcall (pop scheduled))
+            (should (equal (saved-ids) '("kept" "killed")))))
+      (seq-do #'kill-buffer (list kept killed))
+      (when (file-exists-p agent-shell--saved-sessions-file)
+        (delete-file agent-shell--saved-sessions-file)))))
 
 (ert-deftest agent-shell-restore-all-sessions-test ()
   "Test restoring starts each restorable session and skips the rest."
@@ -460,8 +505,12 @@ Asks before overwriting, and errors without any session to save."
       (delete-file file))))
 
 (ert-deftest agent-shell--offer-saved-sessions-test ()
-  "Test saved sessions are offered only with none open and some saved."
+  "Test saved sessions are offered only with none open and some saved.
+
+Never in batch mode or while restoring."
   (let ((agent-shell--saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+        (noninteractive nil)
+        (agent-shell--restoring-sessions nil)
         (shell (generate-new-buffer "shell"))
         (shells nil)
         (offered nil)
@@ -483,6 +532,12 @@ Asks before overwriting, and errors without any session to save."
           (setq shells (list shell))
           (should-not (agent-shell--offer-saved-sessions))
           (should-not offered)
+          (setq shells nil)
+          (let ((noninteractive t))
+            (should-not (agent-shell--offer-saved-sessions)))
+          (let ((agent-shell--restoring-sessions t))
+            (should-not (agent-shell--offer-saved-sessions)))
+          (should-not offered)
           ;; Declined, or every session skipped.
           (setq shells nil)
           (should-not (agent-shell--offer-saved-sessions))
@@ -493,6 +548,91 @@ Asks before overwriting, and errors without any session to save."
       (kill-buffer shell)
       (when (file-exists-p agent-shell--saved-sessions-file)
         (delete-file agent-shell--saved-sessions-file)))))
+
+(ert-deftest agent-shell--restore-sessions-offers-none-test ()
+  "Test starting restored shells offers no saved sessions."
+  (let ((cwd (file-name-as-directory (make-temp-file "cwd" t)))
+        (agent-shell-agent-configs (list (agent-shell-make-agent-config
+                                          :identifier 'test
+                                          :mode-line-name "Test")))
+        (restoring nil)
+        (started-buffers nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--start)
+                   (lambda (&rest _)
+                     (push agent-shell--restoring-sessions restoring)
+                     (car (push (generate-new-buffer "restored") started-buffers))))
+                  ((symbol-function 'agent-shell--display-buffer) #'ignore))
+          (agent-shell--restore-sessions `(((:identifier . test)
+                                            (:session-id . "saved")
+                                            (:cwd . ,cwd)
+                                            (:buffer-name . "Saved @ proj"))))
+          (should (equal restoring '(t)))
+          (should-not agent-shell--restoring-sessions))
+      (seq-do #'kill-buffer started-buffers)
+      (delete-directory cwd))))
+
+(ert-deftest agent-shell-restore-sessions-offers-saved-first-test ()
+  "Test restoring from a file first offers sessions saved on exit.
+
+Restoring from the file would otherwise save over them."
+  (let ((file (make-temp-file "sessions" nil ".eld"))
+        (calls nil))
+    (with-temp-file file
+      (prin1 '(((:identifier . test)
+                (:session-id . "free")
+                (:cwd . "/tmp/")
+                (:buffer-name . "Free @ proj")))
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--offer-saved-sessions)
+                   (lambda () (push 'offer calls) nil))
+                  ((symbol-function 'agent-shell--restore-sessions)
+                   (lambda (_) (push 'restore calls) nil)))
+          (agent-shell-restore-sessions file)
+          (should (equal (nreverse calls) '(offer restore))))
+      (delete-file file))))
+
+(ert-deftest agent-shell--start-offers-saved-sessions-test ()
+  "Test starting a shell first offers saved sessions.
+
+Restoring them leaves the starting buffer and windows as they were."
+  (let ((origin (current-buffer))
+        (windows (current-window-configuration))
+        (other (generate-new-buffer "other"))
+        (offered nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--offer-saved-sessions)
+                   (lambda ()
+                     (setq offered t)
+                     (switch-to-buffer other)
+                     nil))
+                  ((symbol-function 'agent-shell--make-shell-maker-config)
+                   (lambda (&rest _)
+                     (throw 'started (list (current-buffer)
+                                           (compare-window-configurations
+                                            windows (current-window-configuration)))))))
+          (should (equal (catch 'started
+                           (agent-shell--start :config (agent-shell-make-agent-config
+                                                        :identifier 'test
+                                                        :mode-line-name "Test")))
+                         (list origin t)))
+          (should offered))
+      (kill-buffer other))))
+
+(ert-deftest agent-shell--set-session-from-response-saves-sessions-test ()
+  "Test setting a shell's session saves sessions, so a resumed one is kept."
+  (let ((saved nil))
+    (with-temp-buffer
+      (setq-local agent-shell--state (list (cons :session nil)))
+      (cl-letf (((symbol-function 'agent-shell--session-from-response)
+                 (lambda (&rest _) '((:id . "abc"))))
+                ((symbol-function 'agent-shell--save-config-options) #'ignore)
+                ((symbol-function 'agent-shell--schedule-save-sessions)
+                 (lambda ()
+                   (setq saved (map-nested-elt agent-shell--state '(:session :id))))))
+        (agent-shell--set-session-from-response :acp-response nil :acp-session-id "abc")
+        (should (equal saved "abc"))))))
 
 (ert-deftest agent-shell-offers-saved-sessions-test ()
   "Test `agent-shell' starts no shell when it restored saved ones.

@@ -37,6 +37,7 @@
 (declare-function agent-shell-buffers "agent-shell")
 (declare-function agent-shell-session-title "agent-shell")
 (declare-function agent-shell--project-name "agent-shell-project")
+(declare-function agent-shell--schedule-save-sessions "agent-shell-session-restore")
 (declare-function agent-shell--state "agent-shell")
 (declare-function agent-shell-viewport--follow-shell-rename "agent-shell-viewport")
 
@@ -159,7 +160,8 @@ renamed buffer current.  On every rename, the shell's viewport follows,
 see `agent-shell-viewport--follow-shell-rename'.  A rename to anything
 but the shell's generated name (see `agent-shell--generated-buffer-name')
 is manual, so it also sets `agent-shell-buffer-name-format' to `fixed'
-in SHELL-BUFFER, and the manual name sticks.
+in SHELL-BUFFER, and the manual name sticks.  Saved sessions are updated
+with the new name (see `agent-shell--schedule-save-sessions').
 
 For example, `rename-buffer' to \"work\" renames the viewport to
 \"work [viewport]\" and stops title and status changes renaming the shell."
@@ -170,7 +172,9 @@ For example, `rename-buffer' to \"work\" renames the viewport to
         (agent-shell-viewport--follow-shell-rename shell-name new-shell-name)
         (unless (equal new-shell-name (agent-shell--generated-buffer-name))
           (setq-local agent-shell-buffer-name-format 'fixed))
-        (setq shell-name new-shell-name)))))
+        (setq shell-name new-shell-name)
+        ;; Saved sessions hold shell names.
+        (agent-shell--schedule-save-sessions)))))
 
 (provide 'agent-shell-buffer-name)
 

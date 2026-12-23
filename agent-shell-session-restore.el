@@ -49,7 +49,25 @@
 
 (defvar agent-shell--saved-sessions-file
   (locate-user-emacs-file "agent-shell/sessions.eld")
-  "File holding the sessions of shells open when Emacs last exited.")
+  "File holding the sessions of shells open when Emacs last exited.
+
+Kept up to date while shells run (see `agent-shell--schedule-save-sessions'),
+so it survives Emacs crashing too.")
+
+(defvar agent-shell--emacs-exiting nil
+  "Non-nil once Emacs is exiting, so killing shells keeps them saved.")
+
+(defvar agent-shell--save-sessions-timer nil
+  "Timer for the pending `agent-shell--schedule-save-sessions' save, or nil.
+
+While non-nil, scheduling again adds no other save.")
+
+(defvar agent-shell--restoring-sessions nil
+  "Non-nil while restoring sessions.
+
+Starting their shells then offers no saved sessions (see
+`agent-shell--offer-saved-sessions'), which would otherwise offer the
+very sessions being restored.")
 
 (defun agent-shell--restorable-session (shell-buffer)
   "Return what restoring SHELL-BUFFER's session needs, or nil.
@@ -109,14 +127,12 @@ holds:
           (print-level nil))
       (prin1 sessions (current-buffer)))))
 
-(defun agent-shell--save-sessions-on-exit ()
+(defun agent-shell--save-sessions ()
   "Save the restorable sessions of all shells for the next Emacs.
 
 Written to `agent-shell--saved-sessions-file' (see
 `agent-shell--write-sessions'), replacing any saved earlier.  With none
-to save, the file is deleted instead.  Skipped in batch mode.
-
-Added to `kill-emacs-hook' when a shell starts."
+to save, the file is deleted instead.  Skipped in batch mode."
   (unless noninteractive
     (with-demoted-errors "agent-shell: Could not save sessions: %S"
       (if-let* ((sessions (seq-keep #'agent-shell--restorable-session
@@ -125,6 +141,33 @@ Added to `kill-emacs-hook' when a shell starts."
                                        :file agent-shell--saved-sessions-file)
         (when (file-exists-p agent-shell--saved-sessions-file)
           (delete-file agent-shell--saved-sessions-file))))))
+
+(defun agent-shell--schedule-save-sessions ()
+  "Schedule saving sessions as `agent-shell--save-sessions' does.
+
+Called whenever a shell's restorable session may have changed (see
+`agent-shell--restorable-session'), or a shell is killed, so the file
+reflects the shells open even if Emacs crashes.  Several calls before
+the save runs save once.
+
+Skipped once Emacs is exiting, so shells killed on the way out stay
+saved for the next Emacs (see `agent-shell--save-sessions-on-exit')."
+  (unless agent-shell--save-sessions-timer
+    (setq agent-shell--save-sessions-timer
+          (run-at-time 0 nil (lambda ()
+                               (setq agent-shell--save-sessions-timer nil)
+                               (unless agent-shell--emacs-exiting
+                                 (agent-shell--save-sessions)))))))
+
+(defun agent-shell--save-sessions-on-exit ()
+  "Save the restorable sessions of all shells for the next Emacs.
+
+Saved as `agent-shell--save-sessions' does, then kept as they are while
+Emacs exits (see `agent-shell--schedule-save-sessions').
+
+Added to `kill-emacs-hook' when a shell starts."
+  (setq agent-shell--emacs-exiting t)
+  (agent-shell--save-sessions))
 
 (defun agent-shell--read-saved-sessions (file)
   "Return the sessions saved in FILE.
@@ -195,7 +238,8 @@ For example, restoring 3 sessions, one of them from a deleted
 directory, returns 2 shells and reports:
 
   Restored 2 of 3 sessions"
-  (let ((shells nil))
+  (let ((shells nil)
+        (agent-shell--restoring-sessions t))
     (seq-doseq (session sessions)
       (let ((config (agent-shell--resolve-config-designator
                      (map-elt session :identifier))))
@@ -314,6 +358,8 @@ shell, starts the other 2 and reports:
   Restored 2 of 2 sessions"
   (interactive
    (list (read-file-name "Restore agent-shell sessions from: " nil nil t)))
+  ;; Before restoring, so restoring from FILE can't overwrite them.
+  (agent-shell--offer-saved-sessions)
   (agent-shell--restore-sessions
    (or (seq-remove #'agent-shell--session-open-p
                    (agent-shell--read-saved-sessions file))
@@ -323,10 +369,16 @@ shell, starts the other 2 and reports:
   "Return the shells restored from offering saved sessions, or nil.
 
 Offers `agent-shell-restore-all-sessions' only when no shell is open
-and there are saved sessions, as right after restarting Emacs.  So
-\\[agent-shell] restores them without having to remember another
-command."
-  (when (and (not (agent-shell-buffers))
+and there are saved sessions, as right after restarting Emacs or a
+crash.  So \\[agent-shell] restores them without having to remember
+another command.
+
+Also offered before starting any shell (see `agent-shell--start'), as
+saving that shell's session would otherwise overwrite them.  Skipped in
+batch mode and while restoring."
+  (when (and (not noninteractive)
+             (not agent-shell--restoring-sessions)
+             (not (agent-shell-buffers))
              (agent-shell--read-saved-sessions agent-shell--saved-sessions-file))
     (agent-shell-restore-all-sessions)
     (agent-shell-buffers)))

@@ -9669,15 +9669,20 @@ A claim skips the provider handler and core but still records activity."
   "Renaming a shell renames its viewport and fixes the shell's name."
   (let* ((shell-buffer (agent-shell-tests--make-named-shell "shell"))
          (viewport-buffer (generate-new-buffer
-                           (concat "shell" agent-shell-viewport--suffix))))
+                           (concat "shell" agent-shell-viewport--suffix)))
+         (saved-sessions nil))
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell--project-name)
-                   (lambda () "proj")))
+                   (lambda () "proj"))
+                  ((symbol-function 'agent-shell--schedule-save-sessions)
+                   (lambda () (push (buffer-name) saved-sessions))))
           (with-current-buffer shell-buffer
             (add-hook 'buffer-list-update-hook
                       (agent-shell--make-rename-handler shell-buffer)
                       nil t)
             (rename-buffer "work"))
+          ;; Saved sessions hold the new name.
+          (should (equal saved-sessions '("work")))
           (should (eq (buffer-local-value 'agent-shell-buffer-name-format shell-buffer)
                       'fixed))
           (should (equal (buffer-name viewport-buffer)
