@@ -7148,6 +7148,14 @@ displays with wide default fonts would make it overflow the header line."
         (should (eq (car-safe image) 'image))
         (should (equal (image-property image :scale) 1))))))
 
+(ert-deftest agent-shell--config-icon-skips-fetch-without-image-display-test ()
+  "Don't fetch a picker icon if the selected frame cannot display it."
+  (cl-letf (((symbol-function 'display-images-p) #'ignore)
+            ((symbol-function 'agent-shell--fetch-agent-icon)
+             (lambda (_name) (throw 'fetch 'icon-fetched))))
+    (should-not (catch 'fetch
+                  (agent-shell--config-icon :config '((:icon-name . "test.png")))))))
+
 (ert-deftest agent-shell--config-icon-ignores-image-scaling-factor-test ()
   "Test `agent-shell--config-icon' is not scaled by `image-scaling-factor'.
 
@@ -7158,7 +7166,8 @@ taller than a line."
   (let ((icon-file (make-temp-file "agent-shell-icon" nil ".svg"
                                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>")))
     (unwind-protect
-        (cl-letf (((symbol-function 'agent-shell--make-agent-fallback-icon)
+        (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t))
+                  ((symbol-function 'agent-shell--make-agent-fallback-icon)
                    (lambda (_name _width) icon-file)))
           (let* ((image-scaling-factor 2.0)
                  (icon (agent-shell--config-icon
