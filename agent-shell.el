@@ -4026,6 +4026,19 @@ Built-in options:
 This is a plain variable rather than a `defcustom' while the header
 style settles; promote it once the rendering choice is worth exposing.")
 
+(defun agent-shell--activity-group-timing (state group-id)
+  "Return the timing text for GROUP-ID's tool calls in STATE, or nil.
+It runs from the first call's start to the last call's end, and has no
+duration while any call is unfinished.  Thoughts are not timed."
+  (when-let* ((calls (seq-map #'cdr (agent-shell--group-tool-calls
+                                     :state state :group-id group-id)))
+              (starts (seq-keep (lambda (call) (map-elt call :started-at)) calls)))
+    (let ((ends (seq-keep (lambda (call) (map-elt call :ended-at)) calls)))
+      (agent-shell--format-tool-call-timing
+       (car (sort starts #'time-less-p))
+       (when (= (length ends) (length calls))
+         (car (sort ends (lambda (a b) (time-less-p b a)))))))))
+
 (defun agent-shell--refresh-activity-group-header (state group-id)
   "Relabel GROUP-ID's header in STATE from its tool calls and thoughts.
 Delegates to `agent-shell-activity-group-header-label-function'.
@@ -4036,7 +4049,9 @@ No-op while that function has nothing to summarize (an empty group)."
     (agent-shell--update-fragment
      :state state
      :block-id group-id
-     :label-left label
+     :label-left (if-let* ((timing (agent-shell--activity-group-timing state group-id)))
+                     (concat label " " timing)
+                   label)
      :above-last-prompt (not (agent-shell--active-requests-p state)))))
 
 (cl-defun agent-shell--sync-activity-group-fold (&key state group-id namespace-id)
@@ -5421,6 +5436,24 @@ answering \"Unsupported protocol version\", the shell's failure reads:
              (format "%s: %s" failure reason)
            failure))))))
 
+(defun agent-shell--format-tool-call-duration (seconds)
+  "Return SECONDS as \"4.2s\" under a minute, else as \"2m05s\"."
+  (if (< seconds 60)
+      (format "%.1fs" seconds)
+    (let ((whole (round seconds)))
+      (format "%dm%02ds" (/ whole 60) (% whole 60)))))
+
+(defun agent-shell--format-tool-call-timing (start end)
+  "Return START as a clock time, followed by the time taken until END.
+Return nil without START, and only the clock time without END."
+  (when start
+    (propertize
+     (concat (format-time-string "%T" start)
+             (when end
+               (format " (%s)" (agent-shell--format-tool-call-duration
+                                (float-time (time-subtract end start))))))
+     'font-lock-face 'agent-shell-section-annotation)))
+
 (defun agent-shell--save-tool-call (state tool-call-id tool-call)
   "Store TOOL-CALL with TOOL-CALL-ID in STATE's :tool-calls alist."
   (let* ((tool-calls (map-elt state :tool-calls))
@@ -5428,7 +5461,19 @@ answering \"Unsupported protocol version\", the shell's failure reads:
          (updated-tools (copy-alist tool-calls))
          (tool-call-overrides (seq-filter (lambda (pair)
                                             (cdr pair))
-                                          tool-call)))
+                                          tool-call))
+         ;; A replayed call would be stamped with the time of the replay.
+         (replayed (seq-find (lambda (request)
+                               (equal (map-elt request :method) "session/load"))
+                             (map-elt state :active-requests))))
+    ;; Stamp the first sighting and the first final status, so the
+    ;; label can show how long the call took.
+    (unless (or old-tool-call replayed)
+      (push (cons :started-at (current-time)) tool-call-overrides))
+    (when (and (not replayed)
+               (member (map-elt tool-call :status) '("completed" "failed"))
+               (not (map-elt old-tool-call :ended-at)))
+      (push (cons :ended-at (current-time)) tool-call-overrides))
     (setf (map-elt updated-tools tool-call-id)
           (if old-tool-call
               (map-merge 'alist old-tool-call tool-call-overrides)
@@ -5838,8 +5883,12 @@ Returns propertized labels in :status and :title propertized."
                                :buffer (map-elt state :buffer)
                                ;; Indicator, separator and group indent.
                                :reserved (+ (string-width (or status "")) 5)))))
-           ;; Append a "+N -M" diff summary to edit titles.
+           ;; Append a "+N -M" diff summary to edit titles, then the clock
+           ;; time the call started and, once finished, how long it took.
            (stats (agent-shell--format-diffs-line-stats (map-elt tool-call :diffs)))
+           (timing (agent-shell--format-tool-call-timing
+                    (map-elt tool-call :started-at)
+                    (map-elt tool-call :ended-at)))
            (label (cond ((and title description
                               (not (equal (string-remove-prefix "`" (string-remove-suffix "`" (string-trim title)))
                                           (string-remove-prefix "`" (string-remove-suffix "`" (string-trim description))))))
@@ -5854,10 +5903,8 @@ Returns propertized labels in :status and :title propertized."
                         (description
                          (propertize description 'font-lock-face 'default)))))
       `((:status . ,status)
-        (:title . ,(agent-shell--elide-paths
-                    (if (and label stats)
-                        (concat label " " stats)
-                      (or label stats))))))))
+        (:title . ,(when-let* ((parts (delq nil (list label stats timing))))
+                     (agent-shell--elide-paths (string-join parts " "))))))))
 
 (defun agent-shell--format-plan (entries)
   "Format plan ENTRIES for shell rendering.
@@ -9562,6 +9609,11 @@ completes."
           ;; inserting at point-max — which would land past the restored
           ;; conversation.
           (agent-shell--create-bootstrapping-placeholders state)
+          ;; Replayed tool calls carry no times, so they are shown without any.
+          ;; Claude Code's session JSONL timestamps each record, but
+          ;; claude-agent-acp (0.119.2) doesn't copy them into the
+          ;; notifications it replays.
+          ;;
           ;; Temporarily restore the session/load request so handlers
           ;; that gate on `:active-requests' (out-of-turn check,
           ;; `user_message_chunk' rendering, etc.) treat the replayed

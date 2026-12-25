@@ -8580,7 +8580,7 @@ interleaved entry that failed to advance it.  Returns a list of
         (state (list (cons :last-entry-type nil)
                      (cons :last-agent-message-id nil)
                      (cons :chunked-group-count 0)
-                     (cons :active-requests t)
+                     (cons :active-requests '(((:method . "session/prompt"))))
                      (cons :pending-restore nil)
                      (cons :last-activity-time nil)
                      (cons :buffer nil)))
@@ -8742,7 +8742,7 @@ in flight shows its members."
                      (cons :chunked-group-count 0)
                      (cons :request-count 1)
                      (cons :expanded-activity-group nil)
-                     (cons :active-requests t)
+                     (cons :active-requests '(((:method . "session/prompt"))))
                      (cons :last-activity-time nil)
                      (cons :buffer nil))))
     (cl-letf (((symbol-function 'agent-shell--update-fragment)
@@ -8797,7 +8797,7 @@ group and renders above the message.  Drives the full notification
 dispatch, since the defect is in the `tool_call_update' handler, not the
 group-id helper alone."
   (let ((state (agent-shell--make-state)))
-    (map-put! state :active-requests t)
+    (map-put! state :active-requests '(((:method . "session/prompt"))))
     (cl-letf (((symbol-function 'agent-shell--update-fragment) #'ignore)
               ((symbol-function 'agent-shell--refresh-activity-group-header) #'ignore)
               ((symbol-function 'agent-shell--append-transcript) #'ignore)
@@ -8835,7 +8835,7 @@ between two tool calls keeps them together."
   ;; find every field they write; a hand-rolled alist missing one fails
   ;; `map-put!' with `map-not-inplace'.
   (let ((state (agent-shell--make-state)))
-    (map-put! state :active-requests t)
+    (map-put! state :active-requests '(((:method . "session/prompt"))))
     (cl-letf (((symbol-function 'agent-shell--update-fragment) #'ignore)
               ((symbol-function 'agent-shell--refresh-activity-group-header) #'ignore)
               ((symbol-function 'agent-shell--append-transcript) #'ignore)
@@ -8870,7 +8870,7 @@ group even though the permission dialog is transient (deleted on
 completion) and renders no lasting interleaved content."
   (let* ((buffer (generate-new-buffer " *permission-group-test*"))
          (state (agent-shell--make-state :buffer buffer)))
-    (map-put! state :active-requests t)
+    (map-put! state :active-requests '(((:method . "session/prompt"))))
     (unwind-protect
     (cl-letf (((symbol-function 'agent-shell--update-fragment) #'ignore)
               ((symbol-function 'agent-shell--refresh-activity-group-header) #'ignore)
@@ -9122,6 +9122,35 @@ thought."
                              '(("g" . 1)))))
       (should (equal "✓ Activity 2/2" (count state)))
       (should (equal "Thought, ran a command" (descriptive state))))))
+
+(ert-deftest agent-shell--refresh-activity-group-header-timing-test ()
+  "A group header spans its first call's start to its last call's end."
+  (let* ((agent-shell-activity-group-header-label-function (lambda (_) "Activity"))
+         (first (list "t1" (cons :group-id "g")
+                      (cons :started-at (encode-time '(0 0 9 1 1 2026)))
+                      (cons :ended-at (encode-time '(5 0 9 1 1 2026)))))
+         (second (list "t2" (cons :group-id "g")
+                       (cons :started-at (encode-time '(10 0 9 1 1 2026)))))
+         (state (list (cons :tool-calls (list second first))))
+         (label nil))
+    (cl-letf (((symbol-function 'agent-shell--update-fragment)
+               (lambda (&rest args) (setq label (plist-get args :label-left))))
+              ((symbol-function 'agent-shell--active-requests-p) #'ignore))
+      ;; A member still running: start time only.
+      (agent-shell--refresh-activity-group-header state "g")
+      (should (equal "Activity 09:00:00" label))
+      (nconc second (list (cons :ended-at (encode-time '(5 2 9 1 1 2026)))))
+      (agent-shell--refresh-activity-group-header state "g")
+      (should (equal "Activity 09:00:00 (2m05s)" label)))))
+
+(ert-deftest agent-shell--save-tool-call-replay-untimed-test ()
+  "Calls replayed by `session/load' get no times, which would be the replay's."
+  (let ((state (list (cons :tool-calls nil)
+                     (cons :active-requests '(((:method . "session/load")))))))
+    (agent-shell--save-tool-call state "t1" '((:status . "pending")))
+    (agent-shell--save-tool-call state "t1" '((:status . "completed")))
+    (should-not (map-nested-elt state '(:tool-calls "t1" :started-at)))
+    (should-not (map-nested-elt state '(:tool-calls "t1" :ended-at)))))
 
 (ert-deftest agent-shell--activity-group-tally-label-test ()
   "Tally label counts tool calls by category plus thoughts, non-zero only.
@@ -13607,3 +13636,46 @@ Change hooks still see the whole, unnarrowed buffer."
 
 (provide 'agent-shell-tests)
 ;;; agent-shell-tests.el ends here
+
+(ert-deftest agent-shell--save-tool-call-stamps-start-and-end-test ()
+  "A tool call records when it started and, once finished, when it ended."
+  (let ((state (list (cons :tool-calls nil))))
+    (agent-shell--save-tool-call state "t1" '((:status . "pending")))
+    (let ((started (map-nested-elt state '(:tool-calls "t1" :started-at))))
+      (should started)
+      (should-not (map-nested-elt state '(:tool-calls "t1" :ended-at)))
+      (agent-shell--save-tool-call state "t1" '((:status . "in_progress")))
+      (should (equal started (map-nested-elt state '(:tool-calls "t1" :started-at))))
+      (should-not (map-nested-elt state '(:tool-calls "t1" :ended-at)))
+      (agent-shell--save-tool-call state "t1" '((:status . "completed")))
+      (let ((ended (map-nested-elt state '(:tool-calls "t1" :ended-at))))
+        (should ended)
+        ;; A late repeat of the final status keeps the first end time.
+        (agent-shell--save-tool-call state "t1" '((:status . "completed")))
+        (should (equal ended (map-nested-elt state '(:tool-calls "t1" :ended-at))))))))
+
+(ert-deftest agent-shell--format-tool-call-duration-test ()
+  "Durations read in seconds under a minute and minutes past it."
+  (should (equal "0.4s" (agent-shell--format-tool-call-duration 0.42)))
+  (should (equal "12.0s" (agent-shell--format-tool-call-duration 12)))
+  (should (equal "2m05s" (agent-shell--format-tool-call-duration 125)))
+  (should (equal "61m00s" (agent-shell--format-tool-call-duration 3660))))
+
+(ert-deftest agent-shell-make-tool-call-label-shows-time-test ()
+  "A tool call's title ends with its start clock time, then its duration once finished."
+  (let ((label (lambda (tool-call)
+                 (map-elt (agent-shell-make-tool-call-label
+                           `((:tool-calls . (("t1" . ,tool-call)))) "t1")
+                          :title)))
+        ;; 14:04:05 local time, so the expected clock text is fixed.
+        (start (encode-time '(5 4 14 18 12 2026 nil -1 nil))))
+    (should (equal "file.el 14:04:05 (2.5s)"
+                   (funcall label `((:kind . "read") (:status . "completed")
+                                    (:title . "file.el")
+                                    (:started-at . ,start)
+                                    (:ended-at . ,(time-add start 2.5))))))
+    ;; Still running: the start time alone.
+    (should (equal "file.el 14:04:05"
+                   (funcall label `((:kind . "read") (:status . "in_progress")
+                                    (:title . "file.el")
+                                    (:started-at . ,start)))))))
