@@ -2442,6 +2442,21 @@ It's **bold**.
   "Highlighting returns exactly CODE's characters, with no added newline."
   (should (equal (agent-shell-markdown--highlight-code "+ a" "diff") "+ a")))
 
+(ert-deftest agent-shell-markdown-resolve-lang-mode ()
+  "Resolve languages via mode prefixes, exact modes and the `-mode' suffix."
+  (let ((agent-shell-markdown-language-mapping
+         '(("elisp" . "emacs-lisp")
+           ("exact" . emacs-lisp-mode)
+           ("missing" . agent-shell-markdown-tests-missing-mode))))
+    (should (eq (agent-shell-markdown--resolve-lang-mode "elisp") 'emacs-lisp-mode))
+    (should (eq (agent-shell-markdown--resolve-lang-mode " Exact ") 'emacs-lisp-mode))
+    (should (eq (agent-shell-markdown--resolve-lang-mode "text") 'text-mode))
+    (should-not (agent-shell-markdown--resolve-lang-mode "missing"))
+    ;; An existing function, but not a mode.
+    (should-not (agent-shell-markdown--resolve-lang-mode "kill-emacs"))
+    (should-not (agent-shell-markdown--resolve-lang-mode " "))
+    (should-not (agent-shell-markdown--resolve-lang-mode nil))))
+
 (ert-deftest agent-shell-markdown-convert-source-block-body-tagged ()
   ;; Body chars carry `agent-shell-markdown-frozen t' so subsequent calls
   ;; treat them as an avoid-range (streaming-safe).  Rendered output

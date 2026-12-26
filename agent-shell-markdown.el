@@ -336,12 +336,20 @@ markdown.")
     ("objective-c" . "objc")
     ("objectivec" . "objc")
     ("cpp" . "c++"))
-  "Map of fenced-block language aliases to Emacs major mode prefixes.
+  "Map of fenced-block language aliases to Emacs major modes.
 Keys are lower-case language names as written after the opening
-backticks; values are the corresponding Emacs mode prefix (the
-`-mode' suffix is appended internally).  Example:
+backticks.  Values are either a string, the corresponding Emacs mode
+prefix (the `-mode' suffix is appended internally), or a symbol, the
+major mode to use as is.  Examples:
 
-  (\"elisp\" . \"emacs-lisp\")  ; ```elisp -> emacs-lisp-mode")
+  (\"elisp\" . \"emacs-lisp\")  ; ```elisp -> emacs-lisp-mode
+  (\"go\" . go-ts-mode)         ; ```go -> go-ts-mode
+
+To highlight a language using its tree-sitter mode (requires its
+grammar to be installed):
+
+  (add-to-list \\='agent-shell-markdown-language-mapping
+               \\='(\"go\" . go-ts-mode))")
 
 (defvar agent-shell-markdown-render-functions nil
   "Abnormal hook of external renderers, run before the styling passes.
@@ -5845,16 +5853,28 @@ unchanged."
 
 (defun agent-shell-markdown--resolve-lang-mode (lang)
   "Resolve LANG string to a major mode symbol, or nil.
-LANG is case-folded and trimmed; `agent-shell-markdown-language-mapping'
-is consulted for aliases before the `-mode' suffix is appended."
-  (when (and lang (not (string-empty-p (string-trim lang))))
-    (let* ((normalized (downcase (string-trim lang)))
-           (resolved (or (map-elt agent-shell-markdown-language-mapping
-                                  normalized)
-                         normalized))
-           (mode (intern (concat resolved "-mode"))))
-      (when (fboundp mode)
-        mode))))
+LANG is case-folded and trimmed, then looked up in
+`agent-shell-markdown-language-mapping'.  Symbols found there are used
+as is.  Anything else gets a `-mode' suffix, including LANG itself when
+unmapped, so agent-provided names can't resolve to arbitrary functions.
+
+For example:
+
+  \"python\" => `python-mode'
+  \"elisp\" => `emacs-lisp-mode', via (\"elisp\" . \"emacs-lisp\")
+  \"go\" => `go-ts-mode', when mapped to that symbol
+  \"kill-emacs\" => nil"
+  (when-let* ((lang)
+              (normalized (downcase (string-trim lang)))
+              ((not (string-empty-p normalized)))
+              (resolved (or (map-elt agent-shell-markdown-language-mapping
+                                     normalized)
+                            normalized))
+              (mode (if (symbolp resolved)
+                        resolved
+                      (intern (concat resolved "-mode"))))
+              ((fboundp mode)))
+    mode))
 
 (defun agent-shell-markdown--make-ret-binding-map (fun)
   "Return a sparse keymap binding RET and \\`mouse-1' to FUN."
