@@ -10672,6 +10672,222 @@ Returns the eight characters at each, like:
                  '((:point . "line 025")
                    (:mark . "line 030")))))
 
+(cl-defun agent-shell-tests--follow-after-update (&key setup update other-window
+                                                       (persistent-prompt t)
+                                                       (ui-fn 'agent-shell-ui-update-fragment)
+                                                       (visible-before t)
+                                                       (visible-after nil))
+  "Run UPDATE in a persistent-prompt shell and return scroll/point results.
+
+SETUP runs in the shell buffer before UPDATE (which defaults to a
+40-line fragment burst).  PERSISTENT-PROMPT binds
+`agent-shell-persistent-prompt-enabled' around UPDATE.  When
+OTHER-WINDOW is non-nil, the shell buffer is displayed in a non-selected
+split window.  VISIBLE-BEFORE controls whether the prompt/end starts
+visible; UI-FN is wrapped to set visibility to VISIBLE-AFTER once the
+edit runs.
+
+Returns an alist like:
+
+  ((:at-eob . t)
+   (:at-bob . nil)
+   (:tail . \"\")
+   (:recentered . (-1)))"
+  (let ((other (when other-window
+                 (generate-new-buffer " *agent-shell-other-test*")))
+        (run-update (or update
+                        (lambda ()
+                          (agent-shell--update-fragment
+                           :state agent-shell--state
+                           :block-id "burst"
+                           :body (make-string 40 ?\n)
+                           :expanded t)))))
+    (unwind-protect
+        (save-window-excursion
+          (agent-shell-tests--with-persistent-prompt-shell
+           (lambda ()
+             (delete-other-windows)
+             (let ((shell-buf (current-buffer))
+                   (w-shell (if other-window
+                                (split-window-right)
+                              (selected-window)))
+                   (recentered nil)
+                   (visible visible-before)
+                   (orig (symbol-function ui-fn)))
+               (when-let* ((proc (get-buffer-process shell-buf)))
+                 (set-process-sentinel proc #'ignore))
+               (when setup
+                 (funcall setup))
+               (if other-window
+                   (progn
+                     (set-window-buffer (selected-window) other)
+                     (set-window-buffer w-shell shell-buf))
+                 (switch-to-buffer shell-buf))
+               (set-window-point w-shell (point))
+               (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                          (lambda (&optional pos _win _partially)
+                            (let ((pos (or pos (point)))
+                                  (prompt (buffer-local-value 'comint-last-prompt shell-buf)))
+                              (and visible
+                                   (if prompt
+                                       (>= pos (car prompt))
+                                     (= pos (with-current-buffer shell-buf (point-max))))))))
+                         ((symbol-function 'recenter)
+                          (lambda (&optional arg _redisplay)
+                            (when (eq (selected-window) w-shell)
+                              (push arg recentered))))
+                         ((symbol-function ui-fn)
+                          (lambda (&rest args)
+                            (prog1 (apply orig args)
+                              (setq visible visible-after)))))
+                 (with-current-buffer shell-buf
+                   (let ((agent-shell-persistent-prompt-enabled persistent-prompt))
+                     (funcall run-update))))
+               (with-current-buffer shell-buf
+                 `((:at-eob . ,(= (window-point w-shell) (point-max)))
+                   (:at-bob . ,(= (window-point w-shell) (point-min)))
+                   (:tail . ,(buffer-substring-no-properties (window-point w-shell) (point-max)))
+                   (:recentered . ,recentered)))))
+           :busy t))
+      (when other
+        (kill-buffer other)))))
+
+(ert-deftest agent-shell-update-fragment-keeps-prompt-visible-in-other-window-test ()
+  "Streaming into a non-selected window at EOB follows and recenters it."
+  (let ((result (agent-shell-tests--follow-after-update :other-window t)))
+    (should (map-elt result :at-eob))
+    (should (equal (map-elt result :recentered) '(-1)))))
+
+(ert-deftest agent-shell-update-fragment-keeps-mid-prompt-visible-without-moving-point-test ()
+  "Streaming while editing inside the live prompt keeps it visible without jumping point."
+  (let ((result (agent-shell-tests--follow-after-update
+                 :setup (lambda ()
+                          (goto-char (point-max))
+                          (insert "draft")
+                          (backward-char 2)))))
+    (should (equal (map-elt result :tail) "ft"))
+    (should (equal (map-elt result :recentered) '(-1)))))
+
+(ert-deftest agent-shell-update-fragment-skips-recenter-when-wheel-scrolled-at-eob-test ()
+  "Streaming does not recenter when point is at EOB but the viewport was scrolled back."
+  (let ((result (agent-shell-tests--follow-after-update :visible-before nil)))
+    (should-not (map-elt result :recentered))))
+
+(ert-deftest agent-shell-update-fragment-skips-recenter-when-point-above-visible-prompt-test ()
+  "Streaming does not recenter when point is above the prompt even if the prompt is visible."
+  (let ((result (agent-shell-tests--follow-after-update
+                 :visible-before t
+                 :setup (lambda ()
+                          (agent-shell--update-fragment
+                           :state agent-shell--state
+                           :block-id "history"
+                           :body "earlier output"
+                           :expanded t)
+                          (goto-char (point-min))))))
+    (should (map-elt result :at-bob))
+    (should-not (map-elt result :recentered))))
+
+(ert-deftest agent-shell-update-fragment-skips-recenter-when-inhibit-auto-scroll-test ()
+  "Streaming honors `shell-maker-inhibit-auto-scroll' and leaves windows alone."
+  (let* ((shell-maker-inhibit-auto-scroll t)
+         (result (agent-shell-tests--follow-after-update
+                  :other-window t
+                  :persistent-prompt nil
+                  :setup (lambda ()
+                           (setq-local window-point-insertion-type nil)))))
+    (should-not (map-elt result :at-eob))
+    (should-not (map-elt result :recentered))))
+
+(ert-deftest agent-shell-update-fragment-advances-other-window-without-recenter-when-eob-visible-test ()
+  "A non-selected window at EOB advances to new EOB without recentering when EOB stays visible."
+  (let ((result (agent-shell-tests--follow-after-update
+                 :other-window t
+                 :persistent-prompt nil
+                 :visible-after t
+                 :setup (lambda ()
+                          (setq-local window-point-insertion-type nil)))))
+    (should (map-elt result :at-eob))
+    (should-not (map-elt result :recentered))))
+
+(ert-deftest agent-shell-update-fragment-follows-without-live-prompt-test ()
+  "Without `comint-last-prompt', only windows strictly at EOB follow."
+  (let ((at-eob-result
+         (agent-shell-tests--follow-after-update
+          :other-window t
+          :persistent-prompt nil
+          :setup (lambda ()
+                   (setq-local comint-last-prompt nil)
+                   (goto-char (point-max)))))
+        (before-eob-result
+         (agent-shell-tests--follow-after-update
+          :other-window t
+          :persistent-prompt nil
+          :setup (lambda ()
+                   (setq-local comint-last-prompt nil)
+                   (goto-char (point-min))))))
+    (should (map-elt at-eob-result :at-eob))
+    (should (equal (map-elt at-eob-result :recentered) '(-1)))
+    (should (map-elt before-eob-result :at-bob))
+    (should-not (map-elt before-eob-result :recentered))))
+
+(ert-deftest agent-shell-update-fragment-follows-only-following-window-in-split-test ()
+  "When two windows show one shell buffer, only the following window recenters."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (delete-other-windows)
+       (let ((shell-buf (current-buffer))
+             (w-reading (selected-window))
+             (w-following (split-window-right))
+             (recentered nil)
+             (visible t)
+             (orig (symbol-function 'agent-shell-ui-update-fragment)))
+         (set-window-buffer w-reading shell-buf)
+         (set-window-buffer w-following shell-buf)
+         (agent-shell--update-fragment
+          :state agent-shell--state
+          :block-id "history"
+          :body "earlier output"
+          :expanded t)
+         (set-window-point w-reading (point-min))
+         (set-window-point w-following (point-max))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (&optional pos win _partially)
+                      (let ((pos (or pos (point)))
+                            (win (or win (selected-window))))
+                        (and visible
+                             (eq win w-following)
+                             (>= pos (car comint-last-prompt))))))
+                   ((symbol-function 'recenter)
+                    (lambda (&optional arg _redisplay)
+                      (push (cons (selected-window) arg) recentered)))
+                   ((symbol-function 'agent-shell-ui-update-fragment)
+                    (lambda (&rest args)
+                      (prog1 (apply orig args)
+                        (setq visible nil)))))
+           (agent-shell--update-fragment
+            :state agent-shell--state
+            :block-id "burst"
+            :body (make-string 40 ?\n)
+            :expanded t))
+         (should (= (window-point w-reading) (point-min)))
+         (should (= (window-point w-following) (point-max)))
+         (should (equal recentered (list (cons w-following -1))))))
+     :busy t)))
+
+(ert-deftest agent-shell-update-text-keeps-prompt-visible-in-other-window-test ()
+  "Plain text updates keep a non-selected following window anchored at EOB."
+  (let ((result (agent-shell-tests--follow-after-update
+                 :other-window t
+                 :ui-fn 'agent-shell-ui-update-text
+                 :update (lambda ()
+                           (agent-shell--update-text
+                            :state agent-shell--state
+                            :block-id "plain"
+                            :text (make-string 40 ?\n))))))
+    (should (map-elt result :at-eob))
+    (should (equal (map-elt result :recentered) '(-1)))))
+
 (ert-deftest agent-shell--prompt-queue-process-next-merges-test ()
   "All queued prompts are submitted together as one prompt."
   (should (equal

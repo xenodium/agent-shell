@@ -6603,6 +6603,51 @@ different fragment or CREATE-NEW flushes the previous batch first."
       (map-put! state :stream-render-pending chunk)
       (agent-shell--arm-stream-render-timer state)))))
 
+(defun agent-shell--following-windows ()
+  "Return windows currently following the current buffer's live prompt or end.
+
+Each entry is an alist like:
+
+  ((:window . #<window 3>)
+   (:at-eob . t))
+
+Returns nil when `shell-maker-inhibit-auto-scroll' is non-nil."
+  (unless shell-maker-inhibit-auto-scroll
+    (let ((prompt-start (and comint-last-prompt
+                             (marker-position (car comint-last-prompt))))
+          (eob (point-max)))
+      (seq-keep (lambda (window)
+                  (let ((wpt (window-point window)))
+                    (when (and (if prompt-start (>= wpt prompt-start) (= wpt eob))
+                               (or (pos-visible-in-window-p eob window)
+                                   (and prompt-start
+                                        (pos-visible-in-window-p prompt-start window))))
+                      `((:window . ,window)
+                        (:at-eob . ,(= wpt eob))))))
+                (get-buffer-window-list nil 'no-mini t)))))
+
+(cl-defun agent-shell--keep-following-windows-visible (&key windows)
+  "Keep `point-max' visible in WINDOWS after an edit to the current buffer.
+
+WINDOWS is a list of alists from `agent-shell--following-windows', like:
+
+  (((:window . #<window 3>)
+    (:at-eob . t)))"
+  (let ((buffer (current-buffer))
+        (eob (point-max)))
+    (seq-do (lambda (entry)
+              (when-let* ((window (map-elt entry :window))
+                          ((window-live-p window))
+                          ((eq (window-buffer window) buffer)))
+                (when (map-elt entry :at-eob)
+                  (set-window-point window eob))
+                (unless (pos-visible-in-window-p eob window)
+                  (with-selected-window window
+                    (save-excursion
+                      (goto-char eob)
+                      (recenter -1))))))
+            windows)))
+
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded
                                              render-body-images above-last-prompt
@@ -6729,6 +6774,7 @@ with GROUP-EXPANDED as the group's initial fold state."
       (error "Editing the wrong buffer: %s" (current-buffer)))
     (let* ((buffer-undo-list t)
            (window (get-buffer-window (current-buffer)))
+           (following-windows (agent-shell--following-windows))
            (auto-scroll (eobp))
            ;; Unlike `auto-scroll', also nil when the user scrolled the
            ;; window back while leaving point at the end.
@@ -6830,8 +6876,12 @@ with GROUP-EXPANDED as the group's initial fold state."
         (setq mark-active saved-mark-active))
       ;; Same as the viewport above: restore for a reader scrolled
       ;; back, never while following (see #964).
-      (when (and window (not follow-output))
+      (when (and window (not follow-output)
+                 (not (seq-some (lambda (entry)
+                                  (eq (map-elt entry :window) window))
+                                following-windows)))
         (set-window-start window saved-window-start t))
+      (agent-shell--keep-following-windows-visible :windows following-windows)
       (when (markerp saved-point)
         (set-marker saved-point nil))
       (when (markerp saved-mark)
@@ -6873,7 +6923,8 @@ which mid-turn is past whatever the user is typing."
            :create-new create-new
            :no-undo t))))
     (with-current-buffer (map-elt state :buffer)
-      (let ((auto-scroll (eobp))
+      (let ((following-windows (agent-shell--following-windows))
+            (auto-scroll (eobp))
             (late-prompt-start (and agent-shell-persistent-prompt-enabled
                                     (agent-shell--live-prompt-start))))
         (agent-shell--with-buffer-narrowed-to late-prompt-start
@@ -6891,6 +6942,7 @@ which mid-turn is past whatever the user is typing."
         ;; user was.
         (when (and late-prompt-start auto-scroll)
           (goto-char (point-max)))
+        (agent-shell--keep-following-windows-visible :windows following-windows)
         ;; Rendering above the prompt pushed any unsubmitted input down, so
         ;; the undo entries recorded for it point at the shifted text.
         (when late-prompt-start
