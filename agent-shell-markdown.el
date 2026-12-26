@@ -96,12 +96,15 @@
 (require 'agent-shell-work-buffer)
 (require 'map)
 (require 'seq)
+(require 'subr-x)
 (require 'org-faces)
 (require 'url)
 (require 'url-parse)
 (require 'url-util)
 (require 'xref)
 (require 'browse-url)
+
+(declare-function treesit-ready-p "treesit")
 
 (defgroup agent-shell-markdown nil
   "Render Markdown text into propertized form."
@@ -339,7 +342,7 @@ markdown.")
   "Map of fenced-block language aliases to Emacs major mode prefixes.
 Keys are lower-case language names as written after the opening
 backticks; values are the corresponding Emacs mode prefix (the
-`-mode' suffix is appended internally).  Example:
+`-mode' or `-ts-mode' suffix is appended internally).  Example:
 
   (\"elisp\" . \"emacs-lisp\")  ; ```elisp -> emacs-lisp-mode")
 
@@ -5843,18 +5846,63 @@ unchanged."
         (buffer-substring (point-min) (+ (point-min) (length code))))
     code))
 
+(defconst agent-shell-markdown--ts-grammar-mapping
+  '((c++ . cpp)
+    (csharp . c-sharp)
+    (go-mod . gomod)
+    (js . javascript))
+  "Map `-ts-mode' prefixes whose tree-sitter grammar name differs.
+Example:
+
+  (js . javascript)  ; `js-ts-mode' -> javascript grammar")
+
+(defun agent-shell-markdown--mode-ready-p (mode)
+  "Return non-nil when MODE is usable for code highlighting.
+For `-ts-mode' symbols, verify the corresponding tree-sitter grammar
+is ready via `treesit-ready-p'.
+
+Examples:
+  (agent-shell-markdown--mode-ready-p \\='emacs-lisp-mode) => t
+  (agent-shell-markdown--mode-ready-p \\='toml-ts-mode)    => t (if ready)
+  (agent-shell-markdown--mode-ready-p \\='no-such-mode)    => nil"
+  (and (fboundp mode)
+       (if-let* ((name (symbol-name mode))
+                 ((string-suffix-p "-ts-mode" name)))
+           (let ((prefix (intern (string-remove-suffix "-ts-mode" name))))
+             (and (require 'treesit nil t)
+                  (treesit-ready-p
+                   (map-elt agent-shell-markdown--ts-grammar-mapping prefix prefix)
+                   t)))
+         t)))
+
 (defun agent-shell-markdown--resolve-lang-mode (lang)
-  "Resolve LANG string to a major mode symbol, or nil.
+  "Resolve LANG string to a usable major mode symbol, or nil.
 LANG is case-folded and trimmed; `agent-shell-markdown-language-mapping'
-is consulted for aliases before the `-mode' suffix is appended."
-  (when (and lang (not (string-empty-p (string-trim lang))))
-    (let* ((normalized (downcase (string-trim lang)))
-           (resolved (or (map-elt agent-shell-markdown-language-mapping
-                                  normalized)
-                         normalized))
-           (mode (intern (concat resolved "-mode"))))
-      (when (fboundp mode)
-        mode))))
+is consulted for aliases before checking `major-mode-remap-alist'
+\(via `major-mode-remap' when available), `<lang>-mode', and
+`<lang>-ts-mode'.  Tree-sitter modes are returned only when their
+grammar is ready.
+
+Examples:
+  (agent-shell-markdown--resolve-lang-mode \"elisp\")  => `emacs-lisp-mode'
+  (agent-shell-markdown--resolve-lang-mode \"python\") => `python-ts-mode'
+                                                        (when remapped)
+  (agent-shell-markdown--resolve-lang-mode \"toml\")   => `toml-ts-mode'
+  (agent-shell-markdown--resolve-lang-mode \"\")       => nil"
+  (when-let* ((lang)
+              (normalized (downcase (string-trim lang)))
+              ((not (string-empty-p normalized)))
+              (resolved (map-elt agent-shell-markdown-language-mapping
+                                 normalized normalized)))
+    (let ((base-mode (intern (concat resolved "-mode"))))
+      (seq-find #'agent-shell-markdown--mode-ready-p
+                (seq-uniq
+                 (delq nil
+                       (list (if (fboundp 'major-mode-remap)
+                                 (major-mode-remap base-mode)
+                               (map-elt major-mode-remap-alist base-mode))
+                             base-mode
+                             (intern (concat resolved "-ts-mode")))))))))
 
 (defun agent-shell-markdown--make-ret-binding-map (fun)
   "Return a sparse keymap binding RET and \\`mouse-1' to FUN."
