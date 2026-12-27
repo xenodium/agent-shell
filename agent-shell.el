@@ -94,6 +94,7 @@
 (require 'agent-shell-junie)
 (require 'agent-shell-kimi)
 (require 'agent-shell-kiro)
+(require 'agent-shell-maki)
 (require 'agent-shell-mistral)
 (require 'agent-shell-omp)
 (require 'agent-shell-openai)
@@ -1105,6 +1106,7 @@ example filtering them.  See `agent-shell-agent-configs'."
         #'agent-shell-junie-make-agent-config
         #'agent-shell-kimi-make-config
         #'agent-shell-kiro-make-config
+        #'agent-shell-maki-make-agent-config
         #'agent-shell-mistral-make-config
         #'agent-shell-omp-make-agent-config
         #'agent-shell-openclaw-make-agent-config
@@ -1197,6 +1199,7 @@ behavior explicitly."
                  (const :tag "Hermes" hermes)
                  (const :tag "Kimi" kimi)
                  (const :tag "Kiro" kiro)
+                 (const :tag "Maki" maki)
                  (const :tag "Mistral" le-chat)
                  (const :tag "OpenClaw" openclaw)
                  (const :tag "OpenCode" opencode)
