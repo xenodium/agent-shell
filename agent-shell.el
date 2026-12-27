@@ -6232,9 +6232,13 @@ variable (see makunbound)"))
                 #'agent-shell--render-markdown nil t)
       (agent-shell-completion--setup)
       (add-hook 'post-self-insert-hook #'agent-shell--continue-list-item nil t)
+      (add-hook 'pre-command-hook
+                #'agent-shell--record-following-windows-before-command nil t)
       (add-hook 'post-command-hook
                 #'agent-shell-markdown--handle-point-in-table nil t)
       (add-hook 'post-command-hook #'agent-shell--reveal-elided-paths nil t)
+      (add-hook 'post-command-hook
+                #'agent-shell--keep-following-windows-after-command nil t)
       (agent-shell--enable-dnd)
       (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
       (agent-shell--setup-modeline)
@@ -6611,6 +6615,15 @@ different fragment or CREATE-NEW flushes the previous batch first."
       (map-put! state :stream-render-pending chunk)
       (agent-shell--arm-stream-render-timer state)))))
 
+(defvar-local agent-shell--pre-command-follow-state nil
+  "Following-window snapshot captured before an interactive command.
+
+An alist like:
+
+  ((:tick . 42)
+   (:windows . (((:window . #<window 3>)
+                 (:at-eob . t)))))")
+
 (defun agent-shell--following-windows ()
   "Return windows currently following the current buffer's live prompt or end.
 
@@ -6636,20 +6649,25 @@ Returns nil when `shell-maker-inhibit-auto-scroll' is non-nil."
                           (:at-eob . ,(= wpt eob))))))
                   (get-buffer-window-list nil 'no-mini t))))))
 
-(cl-defun agent-shell--keep-following-windows-visible (&key windows)
+(cl-defun agent-shell--keep-following-windows-visible (&key windows (advance-point t))
   "Keep `point-max' visible in WINDOWS after an edit to the current buffer.
 
 WINDOWS is a list of alists from `agent-shell--following-windows', like:
 
   (((:window . #<window 3>)
-    (:at-eob . t)))"
+    (:at-eob . t)))
+
+When ADVANCE-POINT is nil, leave the selected window's point untouched so
+interactive edits (such as paired insertion) keep their cursor position."
   (let ((buffer (current-buffer))
         (eob (point-max)))
     (seq-do (lambda (entry)
               (when-let* ((window (map-elt entry :window))
                           ((window-live-p window))
                           ((eq (window-buffer window) buffer)))
-                (when (map-elt entry :at-eob)
+                (when (and (map-elt entry :at-eob)
+                           (or advance-point
+                               (not (eq window (selected-window)))))
                   (set-window-point window eob))
                 (unless (pos-visible-in-window-p eob window)
                   (with-selected-window window
@@ -6657,6 +6675,23 @@ WINDOWS is a list of alists from `agent-shell--following-windows', like:
                       (goto-char eob)
                       (recenter -1))))))
             windows)))
+
+(defun agent-shell--record-following-windows-before-command ()
+  "Snapshot edit tick and following windows before a command runs."
+  (setq agent-shell--pre-command-follow-state
+        (when-let* ((windows (agent-shell--following-windows)))
+          `((:tick . ,(buffer-chars-modified-tick))
+            (:windows . ,windows)))))
+
+(defun agent-shell--keep-following-windows-after-command ()
+  "Keep following windows anchored at the bottom after an edit."
+  (let ((state agent-shell--pre-command-follow-state))
+    (setq agent-shell--pre-command-follow-state nil)
+    (when (and state
+               (/= (buffer-chars-modified-tick) (map-elt state :tick)))
+      (agent-shell--keep-following-windows-visible
+       :windows (map-elt state :windows)
+       :advance-point nil))))
 
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded

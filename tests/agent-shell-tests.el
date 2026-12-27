@@ -10988,6 +10988,43 @@ Returns an alist like:
     (should (map-elt result :at-eob))
     (should (equal (map-elt result :recentered) '(-1)))))
 
+(ert-deftest agent-shell-prompt-edit-anchors-at-bottom-only-when-eob-leaves-window-test ()
+  "Prompt edits let the prompt move while visible, then anchor it to the bottom."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (delete-other-windows)
+       (switch-to-buffer (current-buffer))
+       (let ((recentered nil)
+             (visible t))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (&optional _pos _win _partially) visible))
+                   ((symbol-function 'recenter)
+                    (lambda (&optional arg _redisplay)
+                      (push arg recentered))))
+           ;; Edit while EOB remains visible: does not recenter.
+           (agent-shell--record-following-windows-before-command)
+           (insert "draft ")
+           (agent-shell--keep-following-windows-after-command)
+           (should-not recentered)
+           ;; Edit wraps EOB past the bottom while cursor stays mid-prompt
+           ;; (e.g. paired insertion): anchors to bottom without moving point.
+           (agent-shell--record-following-windows-before-command)
+           (insert "()")
+           (backward-char 1)
+           (setq visible nil)
+           (agent-shell--keep-following-windows-after-command)
+           (should (equal recentered '(-1)))
+           (should (equal (buffer-substring-no-properties (point) (point-max)) ")"))
+           ;; Non-editing command (e.g. wheel scroll) does not recenter.
+           (setq recentered nil
+                 visible t)
+           (agent-shell--record-following-windows-before-command)
+           (setq visible nil)
+           (agent-shell--keep-following-windows-after-command)
+           (should-not recentered))))
+     :busy t)))
+
 (ert-deftest agent-shell--prompt-queue-process-next-merges-test ()
   "All queued prompts are submitted together as one prompt."
   (should (equal
