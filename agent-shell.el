@@ -6219,6 +6219,8 @@ variable (see makunbound)"))
       (add-hook 'kill-emacs-hook #'agent-shell--save-sessions-on-exit -50)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
       (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
+      (add-hook 'window-buffer-change-functions
+                #'agent-shell--usage-countdown-on-display nil t)
       (add-hook 'buffer-list-update-hook
                 (agent-shell--make-rename-handler shell-buffer) nil t)
       (add-hook 'shell-maker-finish-output-hook #'agent-shell--sync-status nil t)
@@ -6485,7 +6487,10 @@ For example:
      :body (when (agent-shell--usage-needs-body-p usage)
              body)
      :expanded agent-shell-usage-expand-by-default
-     :above-last-prompt (not (shell-maker-busy)))))
+     :above-last-prompt (not (shell-maker-busy)))
+    (when-let* ((buffer (map-elt state :buffer))
+                ((buffer-live-p buffer)))
+      (agent-shell--usage-countdown-refresh buffer))))
 
 (cl-defun agent-shell--refresh-usage-fragment (&key state)
   "Update the last turn's usage fragment from STATE until the next turn starts.

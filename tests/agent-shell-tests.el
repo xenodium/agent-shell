@@ -2998,6 +2998,71 @@ Weekly limit    16% █░░░░░░░
 Cost          $8.90"))
   (should (equal (agent-shell--format-usage-table nil) "")))
 
+(ert-deftest agent-shell--format-quota-countdown-test ()
+  "Test `agent-shell--format-quota-countdown' reads in minutes at most two units."
+  (let ((now (agent-shell-tests--local-time 14 12)))
+    (dolist (case '((0 . "now")
+                    (59 . "now")
+                    (-59 . "now")
+                    (60 . "in 1m")
+                    (2700 . "in 45m")
+                    (3600 . "in 1h")
+                    (8100 . "in 2h 15m")
+                    (86400 . "in 1d")
+                    (273600 . "in 3d 4h")
+                    (-90 . "1m ago")
+                    (-10800 . "3h ago")
+                    (-187200 . "2d ago")))
+      (should (equal (agent-shell--format-quota-countdown (time-add now (car case)) now)
+                     (cdr case))))))
+
+(ert-deftest agent-shell--usage-countdown-refresh-test ()
+  "Test only the latest usage fragment's reset times count down."
+  (let* ((now (agent-shell-tests--local-time 14 12))
+         (usage-table (lambda (request-count)
+                        (agent-shell-ui-update-fragment
+                         (agent-shell-ui-make-fragment-model
+                          :namespace-id request-count
+                          :block-id (format "%s-usage" request-count)
+                          :label-left "Usage"
+                          :body (agent-shell--format-usage-table
+                                 (agent-shell--usage-groups
+                                  (list (cons :quota (list (list (cons :name "5-hour limit")
+                                                                 (cons :used-percent 2)
+                                                                 (cons :resets-at (time-add now 2700))))))
+                                  now)))
+                         :expanded t
+                         :no-undo t)))
+         (countdowns (lambda ()
+                       (seq-map (lambda (overlay)
+                                  (list (buffer-substring-no-properties (overlay-start overlay)
+                                                                        (overlay-end overlay))
+                                        (overlay-get overlay 'display)
+                                        (map-elt (get-text-property (overlay-start overlay)
+                                                                    'agent-shell-ui-state)
+                                                 :qualified-id)))
+                                (seq-filter (lambda (overlay)
+                                              (overlay-get overlay 'agent-shell-usage-countdown))
+                                            (overlays-in (point-min) (point-max)))))))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'current-time) (lambda () now))
+                ((symbol-function 'run-with-timer) #'ignore))
+        (setq-local agent-shell--state (list (cons :usage-fragment-request-count 1)))
+        (funcall usage-table 1)
+        (agent-shell--usage-countdown-refresh)
+        (should (equal (funcall countdowns)
+                       '(("     12:45" "    in 45m" "1-1-usage"))))
+        ;; A newer fragment takes over, and the older one keeps its time.
+        (funcall usage-table 2)
+        (map-put! agent-shell--state :usage-fragment-request-count 2)
+        (agent-shell--usage-countdown-refresh)
+        (should (equal (funcall countdowns)
+                       '(("     12:45" "    in 45m" "2-2-usage"))))
+        ;; A latest fragment without reset times leaves older ones alone.
+        (map-put! agent-shell--state :usage-fragment-request-count 3)
+        (agent-shell--usage-countdown-refresh)
+        (should-not (funcall countdowns))))))
+
 (ert-deftest agent-shell--quota-update-test ()
   "Test quota/status_update is stored and only refreshes the last turn's usage."
   (dolist (turn-ended '(nil t))

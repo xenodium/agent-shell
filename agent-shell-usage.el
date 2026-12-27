@@ -34,6 +34,7 @@
   (require 'cl-lib))
 (require 'map)
 (require 'seq)
+(require 'text-property-search)
 (require 'agent-shell-faces)
 
 (defvar agent-shell--state)
@@ -585,6 +586,40 @@ For example, with NOW on Monday Dec 14:
             "%b %-d %H:%M"))
      time)))
 
+(defun agent-shell--format-quota-countdown (time &optional now)
+  "Return how long until TIME, when a quota meter resets, or since it did.
+
+Minutes are the smallest unit, so within a minute of TIME returns
+\"now\".  Ahead of TIME shows up to two units, and past it one.  NOW
+defaults to the current time.
+
+For example, with NOW at 12:00:
+
+  12:45 returns \"in 45m\"
+  14:15 returns \"in 2h 15m\"
+  3 days and 4 hours later returns \"in 3d 4h\"
+  09:00 returns \"3h ago\""
+  (let* ((seconds (round (float-time (time-subtract time (or now (current-time))))))
+         (minutes (/ (abs seconds) 60))
+         (hours (/ minutes 60))
+         (days (/ hours 24)))
+    (cond ((zerop minutes)
+           "now")
+          ((< seconds 0)
+           (cond ((< hours 1) (format "%dm ago" minutes))
+                 ((< days 1) (format "%dh ago" hours))
+                 (t (format "%dd ago" days))))
+          ((< hours 1)
+           (format "in %dm" minutes))
+          ((< days 1)
+           (if (zerop (% minutes 60))
+               (format "in %dh" hours)
+             (format "in %dh %dm" hours (% minutes 60))))
+          ((zerop (% hours 24))
+           (format "in %dd" days))
+          (t
+           (format "in %dd %dh" days (% hours 24))))))
+
 (defun agent-shell--format-quota-spend (meter)
   "Return METER's spend against its limit, or nil without one.
 
@@ -619,7 +654,8 @@ weekly limit 16% used, returns:
                      (list (cons :name (map-elt meter :name))
                            (cons :value (agent-shell--format-quota-used meter))
                            (cons :detail (when-let* ((time (map-elt meter :resets-at)))
-                                           (agent-shell--format-quota-reset time now)))
+                                           (propertize (agent-shell--format-quota-reset time now)
+                                                       'agent-shell-usage-resets-at time)))
                            (cons :extra (if-let* ((spend (agent-shell--format-quota-spend meter)))
                                             (propertize spend
                                                         'face 'default
@@ -655,6 +691,19 @@ weekly limit 16% used, returns:
                                        (map-elt meter :description)))
                                  (map-elt usage :quota))))))))
 
+(defun agent-shell--usage-reset-cell (detail width)
+  "Return DETAIL padded on the left to WIDTH, as a table cell.
+
+When DETAIL is a reset time, the whole cell carries its
+`agent-shell-usage-resets-at', so a countdown can cover the cell.
+
+For example, \"Wed 10:00\" and 12 return \"   Wed 10:00\"."
+  (let ((cell (string-pad (or detail "") width nil t)))
+    (if-let* ((time (and detail
+                         (get-text-property 0 'agent-shell-usage-resets-at detail))))
+        (propertize cell 'agent-shell-usage-resets-at time)
+      cell)))
+
 (defun agent-shell--format-usage-table (groups)
   "Return GROUPS of rows laid out on one grid, a blank line apart, or \"\".
 
@@ -681,8 +730,13 @@ For example:
          (value-width (seq-max (cons 0 (seq-map (lambda (row)
                                                   (length (or (map-elt row :value) "")))
                                                 rows))))
+         ;; Room for `agent-shell--usage-countdown-refresh' to show
+         ;; the time left in place of the reset time.
          (detail-width (seq-max (cons 0 (seq-map (lambda (row)
-                                                   (length (or (map-elt row :detail) "")))
+                                                   (if-let* ((detail (map-elt row :detail)))
+                                                       (max (length detail)
+                                                            (length "in 23h 59m"))
+                                                     0))
                                                  rows))))
          (dim (lambda (text)
                 (if (text-property-not-all 0 (length text) 'face nil text)
@@ -700,7 +754,7 @@ For example:
                        "  "
                        (funcall dim (string-pad (or (map-elt row :value) "") value-width nil t))
                        "   "
-                       (funcall dim (string-pad (or (map-elt row :detail) "") detail-width nil t))
+                       (funcall dim (agent-shell--usage-reset-cell (map-elt row :detail) detail-width))
                        (when (map-elt row :extra)
                          (concat "   " (funcall dim (map-elt row :extra)))))
              (concat (funcall dim (string-pad (map-elt row :name) name-width))
@@ -710,6 +764,64 @@ For example:
         "\n"))
      groups
      "\n\n")))
+
+(defvar agent-shell--usage-countdown-timer nil
+  "Timer refreshing usage countdowns every minute.
+
+See `agent-shell--usage-countdown-on-timer'.")
+
+(defun agent-shell--usage-countdown-refresh (&optional buffer)
+  "Show the time left to each reset in BUFFER's latest usage fragment.
+
+BUFFER defaults to the current buffer.  Overlays cover each reset time
+cell (see `agent-shell--usage-reset-cell') with
+`agent-shell--format-quota-countdown', leaving the text underneath as
+is.  Older fragments keep their reset times.
+
+For example, \"Wed 10:00\" shows as \"in 2h 15m\"."
+  (with-current-buffer (or buffer (current-buffer))
+    (remove-overlays (point-min) (point-max) 'agent-shell-usage-countdown t)
+    (when-let* ((request-count (map-elt agent-shell--state :usage-fragment-request-count)))
+      (save-excursion
+        (goto-char (point-max))
+        (let ((match nil))
+          (while (and (setq match (text-property-search-backward 'agent-shell-usage-resets-at))
+                      (equal (map-elt (get-text-property (prop-match-beginning match)
+                                                         'agent-shell-ui-state)
+                                      :qualified-id)
+                             (format "%s-%s-usage" request-count request-count)))
+            (let ((overlay (make-overlay (prop-match-beginning match)
+                                         (prop-match-end match))))
+              (overlay-put overlay 'agent-shell-usage-countdown t)
+              (overlay-put overlay 'display
+                           (string-pad (agent-shell--format-quota-countdown
+                                        (prop-match-value match))
+                                       (- (prop-match-end match)
+                                          (prop-match-beginning match))
+                                       nil t)))))))
+    (unless (timerp agent-shell--usage-countdown-timer)
+      (setq agent-shell--usage-countdown-timer
+            (run-with-timer 60 60 #'agent-shell--usage-countdown-on-timer)))))
+
+(defun agent-shell--usage-countdown-on-display (window)
+  "Refresh the usage countdowns of the buffer WINDOW starts showing."
+  (agent-shell--usage-countdown-refresh (window-buffer window)))
+
+(defun agent-shell--usage-countdown-on-timer ()
+  "Refresh usage countdowns in shells on display.
+
+Shells out of sight catch up when shown again (see
+`agent-shell--usage-countdown-on-display').  Stops once no shell is
+left."
+  (if-let* ((shells (seq-filter (lambda (buffer)
+                                  (with-current-buffer buffer
+                                    (derived-mode-p 'agent-shell-mode)))
+                                (buffer-list))))
+      (dolist (shell shells)
+        (when (get-buffer-window shell 'visible)
+          (agent-shell--usage-countdown-refresh shell)))
+    (cancel-timer agent-shell--usage-countdown-timer)
+    (setq agent-shell--usage-countdown-timer nil)))
 
 (provide 'agent-shell-usage)
 ;;; agent-shell-usage.el ends here
