@@ -97,7 +97,7 @@ See `agent-shell-buffer-list-toggle-full-names'.")
             #'agent-shell-buffer-list--schedule-refresh nil t)
   (unless (timerp agent-shell-buffer-list--clock-timer)
     (setq agent-shell-buffer-list--clock-timer
-          (run-with-timer 60 60 #'agent-shell-buffer-list--tick)))
+          (run-with-timer 60 60 #'agent-shell-buffer-list--on-clock-timer)))
   (add-hook 'kill-buffer-hook #'agent-shell-buffer-list--clean-up nil t))
 
 ;;;###autoload
@@ -237,7 +237,7 @@ refreshes the list just once."
     (setq agent-shell-buffer-list--refresh-timer
           (run-with-timer 0 nil #'agent-shell-buffer-list--refresh))))
 
-(defun agent-shell-buffer-list--tick ()
+(defun agent-shell-buffer-list--on-clock-timer ()
   "Refresh the shell list if it's on display, so its Active column stays current."
   (when-let* ((buffer (get-buffer agent-shell-buffer-list--buffer-name))
               ((get-buffer-window buffer t)))
