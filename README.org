@@ -19,7 +19,7 @@ Thank you!
 
 =agent-shell= brings your favorite AI agents to [[https://www.gnu.org/software/emacs/][Emacs]], keeping you at home: familiar buffers and bindings, no terminal emulation. All powered by ACP, the [[https://agentclientprotocol.com][Agent Client Protocol]].
 
-Works with 26 agents today, and any other that speaks ACP:
+Works with 27 agents today, and any other that speaks ACP:
 
 - [[https://antigravity.google/docs/ide/extensions][Antigravity]] (Google)
 - [[https://docs.augmentcode.com/cli/overview][Auggie]]
@@ -40,6 +40,7 @@ Works with 26 agents today, and any other that speaks ACP:
 - [[https://junie.jetbrains.com/docs/junie-cli-acp.html][Junie]] (JetBrains)
 - [[https://www.kimi.com/code][Kimi Code CLI]]
 - [[https://kiro.dev][Kiro CLI]]
+- [[https://maki.sh][Maki]]
 - [[https://github.com/mistralai/mistral-vibe][Mistral Vibe]]
 - [[https://github.com/can1357/oh-my-pi][Oh My Pi]]
 - [[https://openclaw.ai][OpenClaw]]
@@ -340,6 +341,16 @@ bun install -g @oh-my-pi/pi-coding-agent
 #+end_src
 
 See https://github.com/can1357/oh-my-pi for details.
+
+*** Maki
+
+For [[https://maki.sh][Maki]], install with:
+
+#+begin_src bash
+curl -fsSL https://maki.sh/install.sh | sh
+#+end_src
+
+=agent-shell= runs =maki acp= and reuses your configured Maki providers and authentication. See https://maki.sh/docs/acp for ACP setup details (including folder trust).
 
 *** Antigravity
 
@@ -924,6 +935,7 @@ Start a specific agent shell session directly:
 - =M-x agent-shell-devin-start-agent= - Start a Devin agent session
 - =M-x agent-shell-junie-start-agent= - Start a Junie agent session
 - =M-x agent-shell-kiro-start-agent= - Start a Kiro CLI agent session
+- =M-x agent-shell-maki-start-agent= - Start a Maki agent session
 - =M-x agent-shell-qoder-start-agent= - Start a Qoder CLI agent session
 - =M-x agent-shell-mistral-start-vibe= - Start a Mistral Vibe agent session
 - =M-x agent-shell-qwen-start= - Start a Qwen Code agent session
@@ -1308,6 +1320,11 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-kiro-default-session-mode-id         | Default Kiro session mode ID.                                                   |
 | agent-shell-kiro-environment                     | Environment variables for the Kiro CLI client.                                  |
 | agent-shell-list-edit-mode-hook                  | Hook run after entering or leaving ‘agent-shell-list-edit-mode’.                |
+| agent-shell-maki-acp-command                     | Command and parameters for the Maki ACP server.                                 |
+| agent-shell-maki-default-config-options          | Default Maki config options as an alist of (OPTION . VALUE).                    |
+| agent-shell-maki-default-model-id                | Default Maki model ID (in `provider/model-id' format), or nil.                  |
+| agent-shell-maki-default-session-mode-id         | Default Maki session mode ID (such as "build" or "plan"), or nil.               |
+| agent-shell-maki-environment                     | Environment variables for the Maki ACP server.                                  |
 | agent-shell-markdown-render-function             | Function called to render markdown in the current narrowed buffer.              |
 | agent-shell-mcp-servers                          | List of MCP servers to initialize when creating a new session.                  |
 | agent-shell-mistral-acp-command                  | Command and parameters for the Mistral Vibe client.                             |
@@ -1495,6 +1512,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-list-edit-dedent-line                       | De-indent the current list item.                                               |
 |                                                       | agent-shell-list-edit-indent-line                       | Indent the current list item.                                                  |
 |                                                       | agent-shell-list-edit-mode                              | Minor mode for editing markdown-style lists.                                   |
+|                                                       | agent-shell-maki-start-agent                            | Start an interactive Maki agent shell.                                         |
 |                                                       | agent-shell-markdown-copy-blockquote-at-point           | Copy the markdown quoted by the blockquote at POS (or point) to the kill ring. |
 |                                                       | agent-shell-markdown-copy-source-block-at-point         | Copy the body of the code block at POS (or point) to the kill ring.            |
 |                                                       | agent-shell-markdown-copy-table-cell-at-point           | Copy the text of the table cell at POS (or point) to the kill ring.            |
@@ -1707,6 +1725,7 @@ If you're able to determine the agent is missing a feature (or a bug is present)
 - [[https://block.github.io/goose/docs/getting-started/installation][Goose]].
 - [[https://github.com/QwenLM/qwen-code][Qwen Code]].
 - [[https://github.com/CommandCodeAI/command-code][Command Code]].
+- [[https://github.com/tontinton/maki][Maki]].
 
 *** =agent-shell= issues or feature requests
 
