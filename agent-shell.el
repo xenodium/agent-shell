@@ -6693,6 +6693,28 @@ interactive edits (such as paired insertion) keep their cursor position."
        :windows (map-elt state :windows)
        :advance-point nil))))
 
+(defmacro agent-shell--preserving-window-starts (&rest body)
+  "Run BODY, then restore the `window-start' of each window showing this buffer.
+
+Narrowing clamps a window's start into the accessible region, so BODY
+can pull windows forward by narrowing around text it edits."
+  (declare (indent 0))
+  (let ((buffer (make-symbol "buffer"))
+        (starts (make-symbol "starts")))
+    `(let ((,buffer (current-buffer))
+           (,starts (mapcar (lambda (window)
+                              (cons window (copy-marker (window-start window))))
+                            (get-buffer-window-list nil 'no-mini t))))
+       (unwind-protect
+           (progn ,@body)
+         ;; Restoring needs the full buffer even if BODY errored while narrowed.
+         (widen)
+         (pcase-dolist (`(,window . ,start) ,starts)
+           (when (and (window-live-p window)
+                      (eq (window-buffer window) ,buffer))
+             (set-window-start window (marker-position start) t))
+           (set-marker start nil))))))
+
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded
                                              render-body-images above-last-prompt
@@ -6875,35 +6897,38 @@ with GROUP-EXPANDED as the group's initial fold state."
                (agent-shell--tag-untagged-output
                 (map-nested-elt range '(:group-header :start))
                 (map-nested-elt range '(:group-header :end))))
-             ;; Apply markdown to body.  `inhibit-read-only' must
-             ;; wrap the render call too — chars in the body carry
-             ;; `read-only t' from `agent-shell-ui--insert-fragment',
-             ;; and `agent-shell-markdown' modifies buffer chars
-             ;; (unlike the overlay renderer which only adds overlays).
-             (when-let* ((body-start (map-nested-elt range '(:body :start)))
-                         (body-end (map-nested-elt range '(:body :end))))
-               (narrow-to-region body-start body-end)
-               ;; Skip rendering when body is collapsed; it will be
-               ;; rendered on expand via
-               ;; `agent-shell-ui-post-expand-fragment-at-point-hook'.
-               (unless (agent-shell-ui--body-invisible-p (point-min) (point-max))
-                 (agent-shell--render-markdown))
-               (widen))
-             ;;
-             ;; Note: For now, we're skipping applying markdown
-             ;; on left labels as they currently carry propertized text
-             ;; for statuses (ie. boxed).
-             ;;
-             ;; Apply markdown to right label.
-             (when-let* ((label-right-start (map-nested-elt range '(:label-right :start)))
-                         (label-right-end (map-nested-elt range '(:label-right :end))))
-               (narrow-to-region label-right-start label-right-end)
-               ;; Labels are replaced whole, never appended to, so
-               ;; nothing more is coming.
-               (agent-shell--render-markdown :render-images nil
-                                             :external-renderers nil
-                                             :complete t)
-               (widen))))
+             ;; `narrow-to-region' below clamps windows' `window-start'; keep them
+             ;; where `agent-shell-ui-update-fragment' left them (see #964).
+             (agent-shell--preserving-window-starts
+               ;; Apply markdown to body.  `inhibit-read-only' must
+               ;; wrap the render call too — chars in the body carry
+               ;; `read-only t' from `agent-shell-ui--insert-fragment',
+               ;; and `agent-shell-markdown' modifies buffer chars
+               ;; (unlike the overlay renderer which only adds overlays).
+               (when-let* ((body-start (map-nested-elt range '(:body :start)))
+                           (body-end (map-nested-elt range '(:body :end))))
+                 (narrow-to-region body-start body-end)
+                 ;; Skip rendering when body is collapsed; it will be
+                 ;; rendered on expand via
+                 ;; `agent-shell-ui-post-expand-fragment-at-point-hook'.
+                 (unless (agent-shell-ui--body-invisible-p (point-min) (point-max))
+                   (agent-shell--render-markdown))
+                 (widen))
+               ;;
+               ;; Note: For now, we're skipping applying markdown
+               ;; on left labels as they currently carry propertized text
+               ;; for statuses (ie. boxed).
+               ;;
+               ;; Apply markdown to right label.
+               (when-let* ((label-right-start (map-nested-elt range '(:label-right :start)))
+                           (label-right-end (map-nested-elt range '(:label-right :end))))
+                 (narrow-to-region label-right-start label-right-end)
+                 ;; Labels are replaced whole, never appended to, so
+                 ;; nothing more is coming.
+                 (agent-shell--render-markdown :render-images nil
+                                               :external-renderers nil
+                                               :complete t)
+                 (widen)))))
          (run-hook-with-args 'agent-shell-section-functions range))))
       ;; Late-arrival inserts run under a narrow that ends at
       ;; `comint-last-prompt'.  The auto-scroll branch of

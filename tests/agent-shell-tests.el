@@ -11025,6 +11025,35 @@ Returns an alist like:
            (should-not recentered))))
      :busy t)))
 
+(ert-deftest agent-shell-update-fragment-preserves-window-start-across-markdown-narrow-test ()
+  "Markdown narrowing does not pull a following window's `window-start' forward."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (delete-other-windows)
+       (switch-to-buffer (current-buffer))
+       (let ((window (selected-window))
+             (render (symbol-function 'agent-shell--render-markdown)))
+         (set-window-start window (point-min))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (&optional _pos _win _partially) t))
+                   ;; Batch never redisplays, so stand in for redisplay
+                   ;; clamping `window-start' into the narrowed region.
+                   ((symbol-function 'agent-shell--render-markdown)
+                    (lambda (&rest args)
+                      (set-window-start window (max (window-start window) (point-min)))
+                      (apply render args))))
+           (dotimes (i 3)
+             (agent-shell--update-fragment
+              :state agent-shell--state
+              :block-id "analysis"
+              :label-left "Analyzing"
+              :body (format "line %d\n" (1+ i))
+              :append t
+              :expanded t))
+           (should (= (window-start window) (point-min))))))
+     :busy t)))
+
 (ert-deftest agent-shell--prompt-queue-process-next-merges-test ()
   "All queued prompts are submitted together as one prompt."
   (should (equal
