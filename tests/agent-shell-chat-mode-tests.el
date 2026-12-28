@@ -1063,6 +1063,20 @@ and relabeling from the last end-of-prompt marker uncovers it."
                            (agent-shell-chat--last-marker-start)))))
         (agent-shell-chat--disable)))))
 
+(ert-deftest agent-shell-chat-relabel-pins-only-while-following-test ()
+  "Relabeling pins the prompt while following, and only then."
+  (agent-shell-chat-mode-tests--with-shell
+    (agent-shell-chat-mode-tests--prompt "Claude> ")
+    (dolist (follow-output '(t nil))
+      (let ((pinned nil))
+        (cl-letf (((symbol-function 'agent-shell--text-change-unsafe-p) #'ignore)
+                  ((symbol-function 'shell-maker--should-auto-scroll-p)
+                   (lambda () follow-output))
+                  ((symbol-function 'agent-shell--pin-end-to-window-bottom)
+                   (lambda () (setq pinned t))))
+          (agent-shell-chat--relabel-buffer (current-buffer)))
+        (should (eq pinned follow-output))))))
+
 (ert-deftest agent-shell-chat-absorbs-leading-blank-lines-test ()
   "A submitted prompt's overlay swallows the input's leading blank lines."
   (agent-shell-chat-mode-tests--with-shell

@@ -47,6 +47,7 @@
 (eval-when-compile (require 'cl-lib))
 
 (declare-function agent-shell-chat--busy-frame "agent-shell-chat-mode")
+(declare-function agent-shell--pin-end-to-window-bottom "agent-shell")
 
 (defvar agent-shell-chat-mode)
 
@@ -490,6 +491,9 @@ Mid-turn, the busy frame moves to the new prompt right away rather than
 waiting for a heartbeat tick, which skips a static frame it already drew."
   (shell-maker--output-filter (shell-maker--process)
                               (shell-maker-prompt shell-maker--config))
+  ;; Without this, redisplay may center the prompt until output arrives.
+  ;; `scroll-conservatively' alone isn't enough: ultra-scroll resets it.
+  (agent-shell--pin-end-to-window-bottom)
   (agent-shell--animate-busy-prompt))
 
 (cl-defun agent-shell--finish-output (&key config success)

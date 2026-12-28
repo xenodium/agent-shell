@@ -6210,6 +6210,11 @@ variable (see makunbound)"))
       (setq-local filter-buffer-substring-function #'agent-shell--filter-buffer-substring)
       (setq-local beginning-of-defun-function #'agent-shell--beginning-of-block)
       (setq-local end-of-defun-function #'agent-shell--end-of-block)
+      ;; Scroll just enough to keep point visible, never recentering, so
+      ;; the prompt stays at the bottom.  Leaves a value set from
+      ;; `agent-shell-mode-hook' alone.
+      (unless (local-variable-p 'scroll-conservatively)
+        (setq-local scroll-conservatively 101))
       (add-hook 'xref-backend-functions #'agent-shell-markdown-xref-backend nil t)
       (agent-shell--update-header-and-mode-line)
       (add-hook 'kill-buffer-hook #'agent-shell--clean-up nil t)
@@ -6611,6 +6616,37 @@ different fragment or CREATE-NEW flushes the previous batch first."
       (map-put! state :stream-render-pending chunk)
       (agent-shell--arm-stream-render-timer state)))))
 
+(defun agent-shell--pin-end-to-window-bottom ()
+  "Show the end of the current buffer on the last line of its windows.
+
+Only windows with point at the end are pinned.  A buffer too short to
+fill its window still starts at the top.
+
+Leaves no blank space below the end, so scrolling back by even a line
+hides it and `shell-maker--should-auto-scroll-p' stops following.  For
+example, in a window six lines tall:
+
+  before          after
+
+  | line 5   |    | line 3   |
+  | line 6   |    | line 4   |
+  | line 7   |    | line 5   |
+  | > prompt |    | line 6   |
+  |          |    | line 7   |
+  |          |    | > prompt |"
+  (dolist (window (get-buffer-window-list nil 'no-mini))
+    (when (= (window-point window) (point-max))
+      (with-selected-window window
+        (recenter (- -1 scroll-margin))
+        ;; Taller lines (like chat mode labels) can leave the last line
+        ;; clipped, which redisplay fixes by recentering point.
+        (when (> (or (nth 3 (pos-visible-in-window-p (point-max) window t)) 0) 0)
+          (set-window-start window
+                            (save-excursion
+                              (goto-char (window-start))
+                              (vertical-motion 1)
+                              (point))))))))
+
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded
                                              render-body-images above-last-prompt
@@ -6728,8 +6764,10 @@ with GROUP-EXPANDED as the group's initial fold state."
         ;; for a reader scrolled back.  While following, output growing
         ;; above it legitimately moves it, and restoring would make the
         ;; window jump (see #964).
-        (when (and window (not auto-scroll))
-          (set-window-start window saved-window-start t)))))
+        (cond (auto-scroll
+               (agent-shell--pin-end-to-window-bottom))
+              (window
+               (set-window-start window saved-window-start t))))))
   (with-current-buffer (map-elt state :buffer)
     (unless (and (derived-mode-p 'agent-shell-mode)
                  (equal (current-buffer)
@@ -6838,8 +6876,10 @@ with GROUP-EXPANDED as the group's initial fold state."
         (setq mark-active saved-mark-active))
       ;; Same as the viewport above: restore for a reader scrolled
       ;; back, never while following (see #964).
-      (when (and window (not follow-output))
-        (set-window-start window saved-window-start t))
+      (cond (follow-output
+             (agent-shell--pin-end-to-window-bottom))
+            (window
+             (set-window-start window saved-window-start t)))
       (when (markerp saved-point)
         (set-marker saved-point nil))
       (when (markerp saved-mark)
@@ -6882,6 +6922,7 @@ which mid-turn is past whatever the user is typing."
            :no-undo t))))
     (with-current-buffer (map-elt state :buffer)
       (let ((auto-scroll (eobp))
+            (follow-output (shell-maker--should-auto-scroll-p))
             (late-prompt-start (and agent-shell-persistent-prompt-enabled
                                     (agent-shell--live-prompt-start))))
         (agent-shell--with-buffer-narrowed-to late-prompt-start
@@ -6899,6 +6940,8 @@ which mid-turn is past whatever the user is typing."
         ;; user was.
         (when (and late-prompt-start auto-scroll)
           (goto-char (point-max)))
+        (when follow-output
+          (agent-shell--pin-end-to-window-bottom))
         ;; Rendering above the prompt pushed any unsubmitted input down, so
         ;; the undo entries recorded for it point at the shifted text.
         (when late-prompt-start

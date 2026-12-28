@@ -1815,6 +1815,9 @@ For example, offer to kill associated shell session."
   (setq-local filter-buffer-substring-function #'agent-shell--filter-buffer-substring)
   (setq-local beginning-of-defun-function #'agent-shell--beginning-of-block)
   (setq-local end-of-defun-function #'agent-shell--end-of-block)
+  ;; Scroll just enough to keep point visible, never recentering, so
+  ;; the end stays at the bottom while following output.
+  (setq-local scroll-conservatively 101)
   (add-hook 'xref-backend-functions #'agent-shell-markdown-xref-backend nil t)
   (setq buffer-read-only t)
   (add-hook 'buffer-list-update-hook

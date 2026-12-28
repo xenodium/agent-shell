@@ -5173,6 +5173,55 @@ so the command must not append a second time."
       (when (and test-buffer (buffer-live-p test-buffer))
         (kill-buffer test-buffer)))))
 
+(cl-defun agent-shell-tests--started-scroll-conservatively (&key mode-hook)
+  "Return a new shell's `scroll-conservatively', with MODE-HOOK run in it."
+  (let ((test-buffer nil)
+        (fake-process (start-process "fake-agent" nil "cat")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'shell-maker-start-v2)
+                   (lambda (&rest _args)
+                     (setq test-buffer (generate-new-buffer "*test-agent-shell*"))
+                     (with-current-buffer test-buffer
+                       (setq major-mode 'agent-shell-mode)
+                       (when mode-hook
+                         (funcall mode-hook)))
+                     test-buffer))
+                  ((symbol-function 'shell-maker--process) (lambda () fake-process))
+                  ((symbol-function 'agent-shell--finish-output) #'ignore)
+                  ((symbol-function 'agent-shell--handle) #'ignore)
+                  (agent-shell-file-completion-enabled nil))
+          (buffer-local-value
+           'scroll-conservatively
+           (agent-shell--start :config `((:buffer-name . "test-agent")
+                                         (:client-maker . ,(lambda (_buffer)
+                                                             '((:command . "cat")))))
+                               :no-focus t
+                               :new-session t)))
+      (when (process-live-p fake-process)
+        (delete-process fake-process))
+      (when (buffer-live-p test-buffer)
+        (kill-buffer test-buffer)))))
+
+(ert-deftest agent-shell--start-never-recenters-point-test ()
+  "A shell scrolls just enough to keep point visible.
+Emacs never recenters for values above 100."
+  (should (> (agent-shell-tests--started-scroll-conservatively) 100)))
+
+(ert-deftest agent-shell--start-keeps-mode-hook-scroll-conservatively-test ()
+  "A value set from `agent-shell-mode-hook' wins."
+  (should (= (agent-shell-tests--started-scroll-conservatively
+              :mode-hook (lambda ()
+                           (setq-local scroll-conservatively 7)))
+             7)))
+
+(ert-deftest agent-shell-viewport-view-mode-never-recenters-point-test ()
+  "The viewport scrolls just enough to keep point visible.
+Emacs never recenters for values above 100."
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'agent-shell-viewport--update-header) #'ignore))
+      (agent-shell-viewport-view-mode)
+      (should (> scroll-conservatively 100)))))
+
 (ert-deftest agent-shell--start-snapshots-dynamic-session-strategy ()
   "Starting a shell should localize the effective session strategy."
   (let ((test-buffer nil)
@@ -10655,6 +10704,112 @@ Point can remain at end while wheel scrolling moves the live end out of
 view, so `eobp' alone must not decide."
   (let ((starts (agent-shell-tests--window-start-after-growing-above)))
     (should (= (map-elt starts :after) (map-elt starts :before)))))
+
+(ert-deftest agent-shell-pin-end-to-window-bottom-test ()
+  "Pinning fills the window, leaving no blank space below the end."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (set-window-start (selected-window) (line-beginning-position -3) t)
+      (agent-shell--pin-end-to-window-bottom)
+      (should (= (count-lines (window-start) (point-max))
+                 (window-body-height)))
+      (should (eobp)))))
+
+(ert-deftest agent-shell-pin-end-to-window-bottom-unclips-last-line-test ()
+  "Pinning scrolls a line further when taller lines clip the last one."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      ;; X, Y, RTOP, RBOT, ROWH and VPOS: 13 pixels clipped at the bottom.
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (&rest _) '(0 758 0 13 8 36))))
+        (agent-shell--pin-end-to-window-bottom))
+      (should (= (count-lines (window-start) (point-max))
+                 (1- (window-body-height)))))))
+
+(ert-deftest agent-shell--print-prompt-pins-end-to-window-bottom-test ()
+  "Submitting shows the new prompt on the last line.
+Holds whatever `scroll-conservatively' is, as other packages reset it."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (setq-local scroll-conservatively 0)
+       (let ((inhibit-read-only t))
+         (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n")
+                 "\n"))
+       (cl-letf (((symbol-function 'shell-maker-prompt) (lambda (_) "Claude> "))
+                 ((symbol-function 'agent-shell--animate-busy-prompt) #'ignore))
+         (agent-shell--print-prompt))
+       (should (eobp))
+       (should (= (count-lines (window-start) (point-max))
+                  (window-body-height))))
+     :busy t)))
+
+(ert-deftest agent-shell-pin-end-to-window-bottom-skips-readers-test ()
+  "A window whose point is not at the end stays where it was."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (goto-char (point-min))
+      (set-window-start (selected-window) (point-min) t)
+      (agent-shell--pin-end-to-window-bottom)
+      (should (= (window-start) (point-min)))
+      (should (bobp)))))
+
+(cl-defun agent-shell-tests--pinned-buffers (&key follow-output viewport-buffer update)
+  "Return the buffers pinned to the bottom by calling UPDATE in a shell.
+
+`shell-maker--should-auto-scroll-p' returns FOLLOW-OUTPUT throughout.
+VIEWPORT-BUFFER, when given, is the shell's viewport."
+  (let ((pinned nil))
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (cl-letf (((symbol-function 'shell-maker--should-auto-scroll-p)
+                  (lambda () follow-output))
+                 ((symbol-function 'agent-shell-viewport--buffer)
+                  (lambda (&rest _) viewport-buffer))
+                 ((symbol-function 'agent-shell--pin-end-to-window-bottom)
+                  (lambda () (push (current-buffer) pinned))))
+         (funcall update)))
+     :busy t)
+    pinned))
+
+(ert-deftest agent-shell-update-text-pins-only-while-following-test ()
+  "Plain text output pins the shell while following, and only then."
+  (let ((update (lambda ()
+                  (agent-shell--update-text
+                   :state agent-shell--state
+                   :block-id "text"
+                   :text "hello\n"
+                   :create-new t))))
+    (should (agent-shell-tests--pinned-buffers :follow-output t :update update))
+    (should-not (agent-shell-tests--pinned-buffers :update update))))
+
+(ert-deftest agent-shell-update-fragment-pins-viewport-only-while-following-test ()
+  "Fragment output pins the viewport while following, and only then."
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'agent-shell-viewport--update-header) #'ignore))
+      (agent-shell-viewport-view-mode))
+    (let ((viewport-buffer (current-buffer))
+          (update (lambda ()
+                    (agent-shell--update-fragment
+                     :state agent-shell--state
+                     :block-id "fragment"
+                     :body "hello"
+                     :expanded t))))
+      (should (memq viewport-buffer
+                    (agent-shell-tests--pinned-buffers
+                     :follow-output t
+                     :viewport-buffer viewport-buffer
+                     :update update)))
+      (should-not (agent-shell-tests--pinned-buffers
+                   :viewport-buffer viewport-buffer
+                   :update update)))))
 
 (cl-defun agent-shell-tests--point-and-mark-after-update (&key point-at mark-at update)
   "Return the text at point and mark after a fragment update.
