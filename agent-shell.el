@@ -6617,27 +6617,27 @@ different fragment or CREATE-NEW flushes the previous batch first."
       (agent-shell--arm-stream-render-timer state)))))
 
 (defun agent-shell--pin-end-to-window-bottom ()
-  "Show the end of the current buffer on the last line of its windows.
+  "Show the end of the current buffer at the bottom of its windows.
 
 Only windows with point at the end are pinned.  A buffer too short to
 fill its window still starts at the top.
 
-Leaves no blank space below the end, so scrolling back by even a line
-hides it and `shell-maker--should-auto-scroll-p' stops following.  For
-example, in a window six lines tall:
+Leaves a single blank line below the end, so scrolling back by a couple
+of lines hides it and `shell-maker--should-auto-scroll-p' stops
+following.  For example, in a window six lines tall:
 
   before          after
 
-  | line 5   |    | line 3   |
-  | line 6   |    | line 4   |
-  | line 7   |    | line 5   |
-  | > prompt |    | line 6   |
-  |          |    | line 7   |
-  |          |    | > prompt |"
+  | line 5   |    | line 4   |
+  | line 6   |    | line 5   |
+  | line 7   |    | line 6   |
+  | > prompt |    | line 7   |
+  |          |    | > prompt |
+  |          |    |          |"
   (dolist (window (get-buffer-window-list nil 'no-mini))
     (when (= (window-point window) (point-max))
       (with-selected-window window
-        (recenter (- -1 scroll-margin))
+        (recenter (- -2 scroll-margin))
         ;; Taller lines (like chat mode labels) can leave the last line
         ;; clipped, which redisplay fixes by recentering point.
         (when (> (or (nth 3 (pos-visible-in-window-p (point-max) window t)) 0) 0)

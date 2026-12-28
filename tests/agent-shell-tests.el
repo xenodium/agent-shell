@@ -10706,7 +10706,7 @@ view, so `eobp' alone must not decide."
     (should (= (map-elt starts :after) (map-elt starts :before)))))
 
 (ert-deftest agent-shell-pin-end-to-window-bottom-test ()
-  "Pinning fills the window, leaving no blank space below the end."
+  "Pinning leaves a single blank line below the end."
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
@@ -10714,7 +10714,7 @@ view, so `eobp' alone must not decide."
       (set-window-start (selected-window) (line-beginning-position -3) t)
       (agent-shell--pin-end-to-window-bottom)
       (should (= (count-lines (window-start) (point-max))
-                 (window-body-height)))
+                 (1- (window-body-height))))
       (should (eobp)))))
 
 (ert-deftest agent-shell-pin-end-to-window-bottom-unclips-last-line-test ()
@@ -10728,10 +10728,10 @@ view, so `eobp' alone must not decide."
                  (lambda (&rest _) '(0 758 0 13 8 36))))
         (agent-shell--pin-end-to-window-bottom))
       (should (= (count-lines (window-start) (point-max))
-                 (1- (window-body-height)))))))
+                 (- (window-body-height) 2))))))
 
 (ert-deftest agent-shell--print-prompt-pins-end-to-window-bottom-test ()
-  "Submitting shows the new prompt on the last line.
+  "Submitting shows the new prompt with a blank line below it.
 Holds whatever `scroll-conservatively' is, as other packages reset it."
   (save-window-excursion
     (agent-shell-tests--with-persistent-prompt-shell
@@ -10746,7 +10746,7 @@ Holds whatever `scroll-conservatively' is, as other packages reset it."
          (agent-shell--print-prompt))
        (should (eobp))
        (should (= (count-lines (window-start) (point-max))
-                  (window-body-height))))
+                  (1- (window-body-height)))))
      :busy t)))
 
 (ert-deftest agent-shell-pin-end-to-window-bottom-skips-readers-test ()
