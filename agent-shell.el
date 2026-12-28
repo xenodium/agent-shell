@@ -1794,6 +1794,8 @@ per-start aliasing is disabled (see the `:alias-commands nil' call in
             (agent-shell--clear-prompt-input))
         (when (and arg agent-shell-busy-submit-reroute-function)
           (funcall agent-shell-busy-submit-reroute-function)))
+    (when (eq (window-buffer (selected-window)) (current-buffer))
+      (set-window-parameter (selected-window) 'agent-shell--scrollback nil))
     (shell-maker-submit)))
 
 (defun agent-shell-submit-override ()
@@ -3385,6 +3387,91 @@ mouse selection or a kill where mark > point) is normalized."
   "M-<return>" #'agent-shell-submit-override)
 
 (shell-maker-define-major-mode (agent-shell--make-shell-maker-config) agent-shell-mode-map)
+
+(defvar agent-shell--scroll-command-start nil
+  "Window, buffer, and scroll position before an interactive scroll.")
+
+(defun agent-shell--scroll-position (window)
+  "Return WINDOW's top position and pixel offset as a cons."
+  (cons (window-start window) (window-vscroll window t)))
+
+(defun agent-shell--scroll-position-before-p (a b)
+  "Return non-nil if scroll position A is above B."
+  (or (< (car a) (car b))
+      (and (= (car a) (car b)) (< (cdr a) (cdr b)))))
+
+(defun agent-shell--scrollback-origin (window)
+  "Return where WINDOW left the live end in the current buffer, or nil."
+  (let ((origin (window-parameter window 'agent-shell--scrollback)))
+    (when (eq (car origin) (current-buffer))
+      (cdr origin))))
+
+(defun agent-shell--record-scroll-start ()
+  "Remember where an interactive scroll started."
+  (setq agent-shell--scroll-command-start nil)
+  (when (and (symbolp this-command)
+             (or (get this-command 'scroll-command)
+                 (memq this-command '(mwheel-scroll pixel-scroll-precision))))
+    (let ((window (if (and (consp last-command-event)
+                           (or mouse-wheel-follow-mouse
+                               (eq this-command 'pixel-scroll-precision)))
+                      (posn-window (event-start last-command-event))
+                    (selected-window))))
+      (when (and (window-live-p window)
+                 (with-current-buffer (window-buffer window)
+                   (derived-mode-p 'agent-shell-mode)))
+        (setq agent-shell--scroll-command-start
+              (list window (window-buffer window) (agent-shell--scroll-position window)))))))
+
+(defun agent-shell--track-scrollback ()
+  "Pause following on a backward scroll, resume on returning to the end."
+  (if-let* ((window (car agent-shell--scroll-command-start))
+            ((window-live-p window))
+            (buffer (nth 1 agent-shell--scroll-command-start))
+            ((eq (window-buffer window) buffer)))
+      (with-current-buffer buffer
+        (let ((before (nth 2 agent-shell--scroll-command-start))
+              (after (agent-shell--scroll-position window))
+              (origin (agent-shell--scrollback-origin window)))
+          (cond ((and (not origin) (agent-shell--scroll-position-before-p after before))
+                 (set-window-parameter window 'agent-shell--scrollback
+                                       (cons buffer before)))
+                ;; Visibility alone doesn't distinguish a partial return
+                ;; from rolling all the way back to the live end.
+                ((and origin (agent-shell--scroll-position-before-p before after)
+                      (not (agent-shell--scroll-position-before-p after origin))
+                      (pos-visible-in-window-p (point-max) window))
+                 (set-window-parameter window 'agent-shell--scrollback nil)
+                 (with-selected-window window
+                   (unless (agent-shell--point-in-live-input-p)
+                     (goto-char (point-max))))))))
+    (when (and (eq this-command 'end-of-buffer)
+               (eobp)
+               (agent-shell--scrollback-origin (selected-window)))
+      (set-window-parameter (selected-window) 'agent-shell--scrollback nil))))
+
+;; The wheel can target a shell even while a different buffer is selected.
+(add-hook 'pre-command-hook #'agent-shell--record-scroll-start)
+(add-hook 'post-command-hook #'agent-shell--track-scrollback)
+
+(defun agent-shell--scrollback-starts ()
+  "Collect the starts of windows explicitly scrolled back in this buffer."
+  (seq-keep (lambda (window)
+              (when (agent-shell--scrollback-origin window)
+                (cons window (agent-shell--scroll-position window))))
+            (get-buffer-window-list nil 'no-mini)))
+
+(defun agent-shell--restore-scrollback-starts (starts)
+  "Restore scrollback window STARTS after rendering output."
+  (dolist (entry starts)
+    (let ((window (car entry))
+          (position (cdr entry)))
+      (when (and (window-live-p window)
+                 (eq (window-buffer window) (current-buffer)))
+        ;; Force the start so redisplay doesn't chase point when fresh
+        ;; output pushes the prompt below the visible part of the window.
+        (set-window-start window (car position))
+        (set-window-vscroll window (cdr position) t)))))
 
 (cl-defun agent-shell--handle (&key command shell-buffer)
   "Handle SHELL-BUFFER COMMAND (and lazy initialize the ACP stack).
@@ -6741,6 +6828,7 @@ with GROUP-EXPANDED as the group's initial fold state."
            ;; Unlike `auto-scroll', also nil when the user scrolled the
            ;; window back while leaving point at the end.
            (follow-output (shell-maker--should-auto-scroll-p))
+           (scrollback-starts (agent-shell--scrollback-starts))
            ;; Land the content above the active prompt.  Falls back to the
            ;; normal in-line path when no live prompt sits at the buffer
            ;; end, which only happens with the persistent prompt off: with
@@ -6838,8 +6926,9 @@ with GROUP-EXPANDED as the group's initial fold state."
         (setq mark-active saved-mark-active))
       ;; Same as the viewport above: restore for a reader scrolled
       ;; back, never while following (see #964).
-      (when (and window (not follow-output))
+      (when (and window (not follow-output) (not (assq window scrollback-starts)))
         (set-window-start window saved-window-start t))
+      (agent-shell--restore-scrollback-starts scrollback-starts)
       (when (markerp saved-point)
         (set-marker saved-point nil))
       (when (markerp saved-mark)
@@ -6882,6 +6971,7 @@ which mid-turn is past whatever the user is typing."
            :no-undo t))))
     (with-current-buffer (map-elt state :buffer)
       (let ((auto-scroll (eobp))
+            (scrollback-starts (agent-shell--scrollback-starts))
             (late-prompt-start (and agent-shell-persistent-prompt-enabled
                                     (agent-shell--live-prompt-start))))
         (agent-shell--with-buffer-narrowed-to late-prompt-start
@@ -6899,6 +6989,7 @@ which mid-turn is past whatever the user is typing."
         ;; user was.
         (when (and late-prompt-start auto-scroll)
           (goto-char (point-max)))
+        (agent-shell--restore-scrollback-starts scrollback-starts)
         ;; Rendering above the prompt pushed any unsubmitted input down, so
         ;; the undo entries recorded for it point at the shifted text.
         (when late-prompt-start

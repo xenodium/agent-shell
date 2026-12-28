@@ -10597,11 +10597,20 @@ and its value returned."
         (delete-process fake-process))
       (kill-buffer buffer))))
 
-(cl-defun agent-shell-tests--window-start-after-growing-above (&key follow-output)
+(defun agent-shell-tests--scroll-to (start)
+  "Simulate a scroll of the selected window to START, without moving point."
+  (let ((this-command 'scroll-up-command)
+        (last-command-event nil))
+    (agent-shell--record-scroll-start)
+    (set-window-start (selected-window) start t)
+    (agent-shell--track-scrollback)))
+
+(cl-defun agent-shell-tests--window-start-after-growing-above (&key follow-output scroll-back)
   "Return the window start before and after output grows above it.
 
 Shows two blocks, starts the window at the second, then appends to the
 first, with `shell-maker--should-auto-scroll-p' returning FOLLOW-OUTPUT.
+With SCROLL-BACK, first record a user scroll with point still at end.
 Returns an alist like:
 
   ((:before . 3021) (:after . 3033))"
@@ -10629,6 +10638,12 @@ Returns an alist like:
                            (search-forward "tail line 000")
                            (line-beginning-position))
                          t)
+       (when scroll-back
+         (agent-shell-tests--scroll-to
+          (save-excursion
+            (goto-char (window-start))
+            (line-beginning-position 0)))
+         (should (eobp)))
        (let ((before (window-start)))
          (cl-letf (((symbol-function 'shell-maker--should-auto-scroll-p)
                     (lambda () follow-output)))
@@ -10655,6 +10670,40 @@ Point can remain at end while wheel scrolling moves the live end out of
 view, so `eobp' alone must not decide."
   (let ((starts (agent-shell-tests--window-start-after-growing-above)))
     (should (= (map-elt starts :after) (map-elt starts :before)))))
+
+(ert-deftest agent-shell-update-fragment-shallow-scroll-restores-start-test ()
+  "A deliberate backward scroll wins even while the live end looks visible."
+  (let ((starts (agent-shell-tests--window-start-after-growing-above
+                 :follow-output t :scroll-back t)))
+    (should (= (map-elt starts :after) (map-elt starts :before)))))
+
+(ert-deftest agent-shell-scrollback-resumes-after-return-with-draft-cursor-test ()
+  "A partial return doesn't resume, and resuming preserves a draft cursor."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (goto-char (point-max))
+       (insert "draft text")
+       (backward-char 4)
+       (let ((window (selected-window))
+             (draft-point (point))
+             (origin (line-beginning-position)))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p) (lambda (&rest _) t)))
+           (set-window-start window origin t)
+           (agent-shell-tests--scroll-to (point-min))
+           (agent-shell-tests--scroll-to (1- origin))
+           (should (agent-shell--scrollback-origin window))
+           (agent-shell-tests--scroll-to origin)
+           (should-not (agent-shell--scrollback-origin window))
+           (should (= (point) draft-point))
+           (agent-shell-tests--scroll-to (point-min))
+           (goto-char (point-max))
+           (let ((this-command 'end-of-buffer))
+             (agent-shell--record-scroll-start)
+             (agent-shell--track-scrollback))
+           (should-not (agent-shell--scrollback-origin window)))))
+     :busy t)))
 
 (cl-defun agent-shell-tests--point-and-mark-after-update (&key point-at mark-at update)
   "Return the text at point and mark after a fragment update.
