@@ -43,7 +43,8 @@
   "Show the end of the current buffer at the bottom of WINDOWS.
 
 WINDOWS defaults to those with point at the end.  A buffer too short to
-fill its window still starts at the top.
+fill its window still starts at the top.  Windows whose point would end
+up out of view, like in a draft taller than the window, are left alone.
 
 Leaves a single blank line below the end, so scrolling back by a couple
 of lines hides it, which stops following (see
@@ -66,10 +67,12 @@ lines tall:
       ;; Not using `recenter': until the next redisplay, it has point moved
       ;; to the middle of the window if hidden.  That's so for a permission
       ;; request's button while chat mode has yet to redraw its labels.
-      (set-window-vscroll window 0 t)
-      (set-window-start window (agent-shell--window-start-displaying-buffer-end) t)
-      (set-window-parameter window 'agent-shell--pinned-start
-                            (copy-marker (window-start window))))))
+      (when-let* ((start (agent-shell--window-start-displaying-buffer-end))
+                  ((<= start (window-point window))))
+        (set-window-vscroll window 0 t)
+        (set-window-start window start t)
+        (set-window-parameter window 'agent-shell--pinned-start
+                              (copy-marker (window-start window)))))))
 
 (defun agent-shell--window-start-displaying-buffer-end ()
   "Return the `window-start' displaying the buffer's end at the bottom.
@@ -146,11 +149,11 @@ line 38 was scrolled back.  Resizing it leaves its start alone."
 
   `jump'    Keep what WINDOW jumped to in view, like a permission request.
   `follow'  Keep the end in view.  Point is at the end, or in the live
-            prompt's input with the end in view.
+            prompt's input, and the window wasn't scrolled back.
   `hold'    Keep the view still.  The window was scrolled back, and
             redisplay could otherwise chase point.
   nil       Leave it to redisplay, which holds the view for point up in
-            the output and follows point in a draft taller than WINDOW.
+            the output and follows point in a draft scrolled back.
 
 For example, in a buffer ending in \"Claude> list\", with the end in
 view, point after \"li\" returns `follow'.  Scrolled back a page, with
@@ -173,7 +176,10 @@ point up in the output, returns `hold'."
             'hold
           'follow))
        ((and input-start (>= point input-start))
-        (when end-visible 'follow))
+        ;; Editing the draft can also push the end out of view.
+        (when (or end-visible
+                  (not (agent-shell--window-scrolled-back-p window)))
+          'follow))
        ((and (agent-shell--window-scrolled-back-p window)
              ;; Point out of view was moved since the last redisplay, which
              ;; has yet to scroll to it.
@@ -218,6 +224,8 @@ POSITIONS is as returned by `agent-shell--window-positions'."
          (agent-shell--show-jump-target window))
         ('follow
          (set-window-point window (- (point-max) (map-elt position :from-end)))
+         ;; Stays if there's no pinning without hiding point.
+         (set-window-start window (map-elt position :start) t)
          (agent-shell--pin-end-to-window-bottom (list window)))
         ('hold
          (set-window-start window (map-elt position :start) t)

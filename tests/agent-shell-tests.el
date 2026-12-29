@@ -10849,6 +10849,54 @@ That took point off a permission request's button in chat mode."
       (should (= (window-start) (point-min)))
       (should (bobp)))))
 
+(ert-deftest agent-shell-pin-end-to-window-bottom-keeps-point-in-view-test ()
+  "Pinning leaves the window alone when it would hide point."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (goto-char (point-min))
+      (set-window-start (selected-window) (point-min) t)
+      (agent-shell--pin-end-to-window-bottom (list (selected-window)))
+      (should (= (window-start) (point-min))))))
+
+(ert-deftest agent-shell-update-fragment-shows-end-of-grown-draft-test ()
+  "Output brings back the end of a draft pushed out of view by editing it.
+Unless the window was scrolled back since."
+  (dolist (scrolled-back '(nil t))
+    (save-window-excursion
+      (agent-shell-tests--with-persistent-prompt-shell
+       (lambda ()
+         (switch-to-buffer (current-buffer))
+         (agent-shell--update-fragment
+          :state agent-shell--state
+          :block-id "history"
+          :body (mapconcat #'number-to-string (number-sequence 1 100) "\n")
+          :expanded t)
+         (insert "head tail")
+         (agent-shell--pin-end-to-window-bottom (list (selected-window)))
+         (backward-char 4)
+         (insert "\none\ntwo\nthree\n")
+         (when scrolled-back
+           (set-window-start nil (save-excursion
+                                   (goto-char (window-start))
+                                   (pos-bol -4))
+                             t))
+         (let ((start (window-start)))
+           (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                      (lambda (_pos _window &optional partially) partially)))
+             (agent-shell--update-fragment
+              :state agent-shell--state
+              :block-id "more"
+              :body "more output"
+              :expanded t))
+           (should (looking-at-p "tail\\'"))
+           (if scrolled-back
+               (should (= (window-start) start))
+             (should (= (window-start)
+                        (agent-shell--window-start-displaying-buffer-end))))))
+       :busy t))))
+
 (cl-defun agent-shell-tests--pinned-buffers (&key follow-output viewport-buffer update)
   "Return the buffers pinned to the bottom by calling UPDATE in a shell.
 
@@ -10886,8 +10934,8 @@ is the shell's viewport, shown in its place."
                         (:scrolled-back . t) (:action . nil))
                        ((:point . ,(point-min)) (:end-visible . nil)
                         (:scrolled-back . t) (:action . hold))
-                       ;; A draft taller than the window.
-                       ((:point . ,(- (point-max) 2)) (:end-visible . nil) (:action . nil))
+                       ;; Editing the draft pushed the end out of view.
+                       ((:point . ,(- (point-max) 2)) (:end-visible . nil) (:action . follow))
                        ((:point . ,(car comint-last-prompt)) (:end-visible . t) (:action . nil))
                        ((:point . ,(car comint-last-prompt)) (:end-visible . nil)
                         (:scrolled-back . t) (:action . hold))
