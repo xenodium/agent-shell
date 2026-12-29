@@ -69,6 +69,7 @@
 (require 'agent-shell-block-motion)
 (require 'agent-shell-buffer-list)
 (require 'agent-shell-buffer-name)
+(require 'agent-shell-button)
 (require 'agent-shell-chat-mode)
 (require 'agent-shell-codebuddy)
 (require 'agent-shell-cline)
@@ -5549,7 +5550,7 @@ side)."
           (propertize "⚠" 'font-lock-face 'agent-shell-error)
           (or message "¯\\_ (ツ)_/¯")
           (agent-shell--make-button
-           :text "Details" :help "Details" :kind 'error
+           :text "Details" :help "Details"
            :action (lambda ()
                      (interactive)
                      (agent-shell--view-as-error
@@ -5934,8 +5935,8 @@ a `status' key and a `content' or `step' key."
      :separator " "
      :joiner "\n"))))
 
-(cl-defun agent-shell--make-button (&key text help kind action keymap properties (boxed t))
-  "Make button with TEXT, HELP text, KIND, KEYMAP, ACTION, and PROPERTIES.
+(cl-defun agent-shell--make-button (&key text help action keymap properties (boxed t))
+  "Make button with TEXT, HELP text, KEYMAP, ACTION, and PROPERTIES.
 PROPERTIES is an optional plist of additional text properties to apply.
 
 BOXED draws TEXT as a button and defaults to t.  Pass nil for text
@@ -5969,8 +5970,8 @@ whose buffer text is what gets sent to the agent."
                                   (when keymap
                                     (set-keymap-parent map keymap))
                                   map)
-                        'button kind
-                        'rear-nonsticky t)))))
+                        'rear-nonsticky t)
+                  (agent-shell--make-button-properties action)))))
     (if properties
         (apply #'agent-shell--add-text-properties button properties)
       button)))
@@ -11839,7 +11840,6 @@ CHAR and OPTION are used for cursor sensor messages."
   (let ((button (agent-shell--make-button
                  :text text
                  :help help
-                 :kind 'permission
                  :keymap keymap
                  :action action)))
     (when navigatable

@@ -295,7 +295,6 @@
                     (agent-shell--make-button
                      :text "Allow (y)"
                      :help "help"
-                     :kind 'permission
                      :action #'ignore))
                    " Allow (y) ")))
 
@@ -306,7 +305,6 @@
                     (agent-shell--make-button
                      :text "Allow (y)"
                      :help "help"
-                     :kind 'permission
                      :action #'ignore))
                    "[ Allow (y) ]"))))
 
@@ -12290,6 +12288,62 @@ a real button."
                                     (agent-shell--make-button
                                      :text (propertize "x" 'face 'agent-shell-link)
                                      :boxed nil :action #'ignore)))))
+
+(ert-deftest agent-shell--make-button-follows-button-api-test ()
+  "Buttons are found and pressed through button.el."
+  (with-temp-buffer
+    (let ((pressed '()))
+      (insert "before "
+              (agent-shell--make-button :text "Allow"
+                                        :action (lambda ()
+                                                  (interactive)
+                                                  (push (cons 'allow (point)) pressed)))
+              (agent-shell--make-button :text "Reject"
+                                        :action (lambda ()
+                                                  (interactive)
+                                                  (push (cons 'reject (point)) pressed)))
+              " after")
+      (should-not (button-at (point-min)))
+      (should-not (button-at (1- (point-max))))
+      (goto-char (point-min))
+      ;; Adjacent buttons stay apart.
+      (let* ((allow (next-button (point-min)))
+             (reject (next-button allow)))
+        (should (string-match-p "Allow" (button-label allow)))
+        (should-not (string-match-p "Reject" (button-label allow)))
+        (should (string-match-p "Reject" (button-label reject)))
+        (should-not (next-button reject))
+        ;; Pressing from elsewhere acts with point on the button.
+        (push-button (marker-position reject))
+        (should (equal pressed (list (cons 'reject (marker-position reject)))))
+        (goto-char allow)
+        (push-button)
+        (should (equal (seq-first pressed)
+                       (cons 'allow (marker-position allow))))))))
+
+(ert-deftest agent-shell--make-permission-button-follows-button-api-test ()
+  "Every character of a permission button presses it."
+  (with-temp-buffer
+    (let ((pressed 0))
+      (insert (agent-shell--make-permission-button
+               :text "Allow (y)" :help "Allow" :navigatable t
+               :char "y" :option "Allow"
+               :action (lambda () (interactive) (setq pressed (1+ pressed)))))
+      (dolist (position (number-sequence (point-min) (1- (point-max))))
+        (should (push-button position)))
+      (should (= pressed (1- (point-max)))))))
+
+(ert-deftest agent-shell--make-button-keeps-looks-and-keys-test ()
+  "Following button.el brings along none of its default looks or keys."
+  (let ((link (agent-shell--make-button :text "x" :boxed nil :action #'ignore)))
+    ;; `get-text-property' also reads what `category' supplies.
+    (dolist (property '(face font-lock-face mouse-face help-echo follow-link))
+      (should-not (get-text-property 0 property link)))
+    (should (eq 'hand (get-text-property 0 'pointer link)))
+    (should (eq #'ignore (lookup-key (get-text-property 0 'keymap link) (kbd "RET"))))
+    (should (eq #'ignore (lookup-key (get-text-property 0 'keymap link) [mouse-1])))
+    ;; TAB is left to item navigation.
+    (should-not (lookup-key (get-text-property 0 'keymap link) (kbd "TAB")))))
 
 (ert-deftest agent-shell--typing-at-prompt-p-test ()
   "A character key typed at the live prompt is input, not a command.
