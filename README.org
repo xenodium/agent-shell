@@ -433,16 +433,16 @@ This will automatically install the required dependencies ([[https://melpa.org/#
 
 *** Optional: image utilities
 
-Pasting images from the clipboard (=agent-shell-send-clipboard-image= or =yank= or =C-y=) and capturing screenshots (=agent-shell-send-screenshot=) rely on external tools. Install the ones for your platform:
+Pasting images from the clipboard (=agent-shell-send-clipboard-image= or =yank= or =C-y=) needs no external tools if your Emacs build can read images off the clipboard. Otherwise, it falls back to the clipboard tools below. Capturing screenshots (=agent-shell-send-screenshot=) always relies on external tools. Install the ones for your platform:
 
-| Platform        | Clipboard paste                          | Screenshot capture           |
+| Platform        | Clipboard paste (fallback)               | Screenshot capture           |
 |-----------------+------------------------------------------+------------------------------|
 | macOS           | =brew install pngpaste=                    | =screencapture= (preinstalled) |
 | Linux (Wayland) | =wl-paste= (e.g. =apt install wl-clipboard=) | =import= (from ImageMagick)    |
 | Linux (X11)     | =apt install xclip=                        | =import= (from ImageMagick)    |
 | Windows         | =powershell=                               | (not bundled)                |
 
-Handlers are detected at runtime via =executable-find=. See =agent-shell-clipboard-image-handlers= and =agent-shell-screenshot-command= to customize.
+Clipboard handlers are detected at runtime. See =agent-shell-clipboard-image-handlers= and =agent-shell-screenshot-command= to customize.
 
 *** Doom Emacs
 
@@ -1069,13 +1069,13 @@ This stores data at a path like =~/.emacs.d/agent-shell/home-user-src-myproject/
 
 *** Screenshots from clipboard
 
-You can send a screenshot from your clipboard to your shell with =agent-shell-send-clipboard-image=. Call with =C-u= to =agent-shell-send-clipboard-image-to= to select from your shells. agent-shell relies on external programs to write an image from clipboard to file as configured in =agent-shell-clipboard-image-handlers=. Preconfigured handlers are
+You can send a screenshot from your clipboard to your shell with =agent-shell-send-clipboard-image=. Call with =C-u= to =agent-shell-send-clipboard-image-to= to select from your shells. Emacs reads the image itself if it can get a PNG off the clipboard. Otherwise, agent-shell relies on external programs to write the image to file. Both are configured in =agent-shell-clipboard-image-handlers=. Preconfigured external programs are
 - =wl-paste= for Wayland desktops,
 - =xclip= for Xorg,
 - =pngpaste= for MacOS.
 - =powershell= for Windows.
 
-Alternatively, =M-x yank-media= pastes a clipboard image with no external programs, where your Emacs build can read images off the clipboard.
+Alternatively, =M-x yank-media= pastes a clipboard image with no external programs, including formats other than PNG, where your Emacs build can read images off the clipboard.
 
 *** Dragging files in
 

@@ -6873,6 +6873,77 @@ ran in, and :inserted, the shell buffer the image was inserted into."
       (should (eq (map-elt buffers :dot-subdir) (map-elt buffers :shell)))
       (should (eq (map-elt buffers :inserted) (map-elt buffers :shell))))))
 
+;; Not valid UTF-8, so saving it with any conversion would alter it.
+(defconst agent-shell-test--png-bytes (unibyte-string #x89 ?P ?N ?G ?\r ?\n #x1a ?\n 0 #xff)
+  "Leading PNG bytes, as read off the clipboard.")
+
+(defun agent-shell-test--save-clipboard-image (targets)
+  "Save a clipboard image with TARGETS on offer and pngpaste installed.
+
+TARGETS is what the clipboard returns for `TARGETS', or the symbol
+`error' to signal an error instead.
+
+Return the saved bytes, or nil if no image was saved.  The fake pngpaste
+saves \"pngpaste\".
+
+For example:
+
+  [TARGETS image/png] => `agent-shell-test--png-bytes'
+  [TARGETS STRING]    => \"pngpaste\"
+  error               => \"pngpaste\""
+  (let ((destination-dir (make-temp-file "agent-shell-clipboard" t)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'gui-get-selection)
+                   (lambda (_selection type)
+                     (cond ((and (eq type 'TARGETS) (eq targets 'error))
+                            (error "Timed out"))
+                           ((eq type 'TARGETS)
+                            targets)
+                           ((eq type 'image/png)
+                            agent-shell-test--png-bytes))))
+                  ((symbol-function 'executable-find)
+                   (lambda (command &rest _)
+                     (equal command "pngpaste")))
+                  ((symbol-function 'call-process)
+                   (lambda (_program _infile _destination _display file-path)
+                     (write-region "pngpaste" nil file-path nil 'silent)
+                     0)))
+          (when-let* ((file-path (agent-shell--save-clipboard-image
+                                  :destination-dir destination-dir
+                                  :no-error t)))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert-file-contents-literally file-path)
+              (buffer-string))))
+      (delete-directory destination-dir t))))
+
+(ert-deftest agent-shell--save-clipboard-image-prefers-emacs-test ()
+  "Emacs saves a clipboard PNG itself, bytes intact, over external utilities."
+  (should (equal (agent-shell-test--save-clipboard-image [TARGETS image/png image/tiff])
+                 agent-shell-test--png-bytes)))
+
+(ert-deftest agent-shell--save-clipboard-image-falls-back-to-command-test ()
+  "External utilities are used when Emacs can't get a PNG off the clipboard."
+  (dolist (targets '(nil STRING [TARGETS STRING] [TARGETS image/tiff] error))
+    (should (equal (agent-shell-test--save-clipboard-image targets)
+                   "pngpaste"))))
+
+(ert-deftest agent-shell--save-clipboard-image-no-handler-test ()
+  "The error lists external utilities only."
+  (let ((agent-shell-clipboard-image-handlers
+         (list (list (cons :available-p #'ignore)
+                     (cons :save #'ignore))
+               (list (cons :command "agent-shell-missing-a")
+                     (cons :save #'ignore))
+               (list (cons :command "agent-shell-missing-b")
+                     (cons :save #'ignore)))))
+    (should (equal (cadr (should-error (agent-shell--save-clipboard-image
+                                        :destination-dir temporary-file-directory)))
+                   "No clipboard image utility found (tried: agent-shell-missing-a, agent-shell-missing-b)"))
+    (should-not (agent-shell--save-clipboard-image
+                 :destination-dir temporary-file-directory
+                 :no-error t))))
+
 (ert-deftest agent-shell-copy-dwim-copies-element-or-region-test ()
   (with-temp-buffer
     (insert "| A | B |

@@ -899,6 +899,16 @@ Assume screenshot file path will be appended to this list."
 
 (defcustom agent-shell-clipboard-image-handlers
   (list
+   (list (cons :available-p (lambda ()
+                              (when-let* ((targets (ignore-errors
+                                                     (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                                          ((vectorp targets)))
+                                (seq-contains-p targets 'image/png))))
+         (cons :save (lambda (file-path)
+                       (let ((coding-system-for-write 'no-conversion))
+                         (write-region (or (gui-get-selection 'CLIPBOARD 'image/png)
+                                           (error "No image/png in clipboard"))
+                                       nil file-path nil 'silent)))))
    (list (cons :command "wl-paste")
          (cons :save (lambda (file-path)
                        (with-temp-buffer
@@ -939,12 +949,29 @@ Assume screenshot file path will be appended to this list."
 
 Each handler is an alist with the following keys:
 
-  :command  The executable name to look up via `executable-find'.
-  :save     A function taking FILE-PATH that saves the clipboard
-            image there, signaling an error on failure.
+  :command      The executable name to look up via `executable-find'.
+  :available-p  A function taking no arguments, returning non-nil if
+                the handler can be used.  Takes precedence over :command.
+  :save         A function taking FILE-PATH that saves the clipboard
+                image there, signaling an error on failure.
 
-Handlers are tried in order.  The first whose :command is found
-on the system is used."
+Each handler needs either :command or :available-p.  The first
+available handler is used.
+
+By default, Emacs reads the image itself if it can get a PNG off the
+clipboard, falling back to external utilities otherwise.
+
+For example, to always use pngpaste on macOS:
+
+  (add-to-list \='agent-shell-clipboard-image-handlers
+               (list (cons :available-p
+                           (lambda ()
+                             (eq system-type \='darwin)))
+                     (cons :save
+                           (lambda (file-path)
+                             (unless (zerop (call-process \"pngpaste\" nil nil nil
+                                                          file-path))
+                               (error \"Command pngpaste failed\"))))))"
   :type '(repeat (alist :key-type symbol :value-type sexp))
   :group 'agent-shell)
 
@@ -5691,8 +5718,8 @@ DESTINATION-DIR is required and must be provided."
 Returns the full path to the saved image file on success.
 When NO-ERROR is non-nil, return nil instead of signaling errors.
 
-Needs external utilities.  See `agent-shell-clipboard-image-handlers'
-for details."
+May need external utilities.  See
+`agent-shell-clipboard-image-handlers' for details."
   (unless destination-dir
     (error "Destination-dir is required"))
   (let* ((file-path (expand-file-name
@@ -5701,14 +5728,17 @@ for details."
                      destination-dir))
          (handler (seq-find
                    (lambda (h)
-                     (executable-find (map-elt h :command)))
+                     (if (map-elt h :available-p)
+                         (funcall (map-elt h :available-p))
+                       (executable-find (map-elt h :command))))
                    agent-shell-clipboard-image-handlers)))
     (cond
      ((not handler)
       (unless no-error
         (error "No clipboard image utility found (tried: %s)"
-               (mapconcat (lambda (h) (map-elt h :command))
-                          agent-shell-clipboard-image-handlers ", "))))
+               (string-join (seq-keep (lambda (h) (map-elt h :command))
+                                      agent-shell-clipboard-image-handlers)
+                            ", "))))
      (t
       (condition-case err
           (funcall (map-elt handler :save) file-path)
@@ -11328,8 +11358,8 @@ When PICK-SHELL is non-nil, prompt for which shell buffer to use."
 (defun agent-shell-send-clipboard-image (&optional pick-shell)
   "Paste clipboard image and insert it into `agent-shell'.
 
-Needs external utilities.  See `agent-shell-clipboard-image-handlers'
-for details.
+May need external utilities.  See
+`agent-shell-clipboard-image-handlers' for details.
 
 The image is saved to .agent-shell/screenshots in the shell's project
 root.  The saved image file path is then inserted into the shell prompt.
@@ -11363,8 +11393,8 @@ When PICK-SHELL is non-nil, prompt for which shell buffer to use."
 If the clipboard contains an image, save it and insert as file context.
 Otherwise, invoke `yank' with ARG as usual.
 
-Needs external utilities.  See `agent-shell-clipboard-image-handlers'
-for details."
+May need external utilities.  See
+`agent-shell-clipboard-image-handlers' for details."
   (declare (modes agent-shell-mode))
   (interactive "*P")
   (if-let* (((window-system))
