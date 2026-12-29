@@ -11169,6 +11169,88 @@ Agents may send a tool call's command after requesting permission."
                   (1- (window-body-height)))))
      :busy t)))
 
+(cl-defun agent-shell-tests--with-pinned-draft (body &key draft (backward-chars 0))
+  "Call BODY in a pinned shell buffer with DRAFT at the prompt.
+
+Moves point BACKWARD-CHARS from the end of DRAFT, pins the window to the
+bottom, and stubs `pos-visible-in-window-p' for batch tests.  BODY is
+called with the selected window."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (let ((window (selected-window)))
+         (agent-shell--update-fragment
+          :state agent-shell--state
+          :block-id "history"
+          :body (mapconcat #'number-to-string (number-sequence 1 100) "\n")
+          :expanded t
+          :above-last-prompt t)
+         (insert draft)
+         (backward-char backward-chars)
+         (agent-shell--pin-end-to-window-bottom (list window))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (pos win &rest _)
+                      (with-current-buffer (window-buffer win)
+                        (<= (window-start win)
+                            pos
+                            (save-excursion
+                              (goto-char (window-start win))
+                              (forward-line (1- (window-body-height win)))
+                              (line-end-position)))))))
+           (funcall body window))))
+     :busy t)))
+
+(ert-deftest agent-shell--pin-following-windows-keeps-wrapped-draft-visible-test ()
+  "Editing a draft that grows past the window bottom keeps the end in view."
+  (agent-shell-tests--with-pinned-draft
+   (lambda (window)
+     (agent-shell--record-following-windows)
+     (insert "\nline 1\nline 2\nline 3\n")
+     (should-not (pos-visible-in-window-p (point-max) window))
+     (agent-shell--pin-following-windows)
+     (should (equal (buffer-substring-no-properties (point) (point-max)) "tail"))
+     (should (= (count-lines (window-start window) (point-max))
+                (1- (window-body-height window))))
+     (should (eq (agent-shell--window-scroll-action window) 'follow)))
+   :draft "head tail" :backward-chars 4))
+
+(ert-deftest agent-shell--pin-following-windows-leaves-tall-draft-alone-test ()
+  "Growing a draft taller than the window never pushes `window-start' past point."
+  (agent-shell-tests--with-pinned-draft
+   (lambda (window)
+     (let ((start-before (window-start window))
+           (top-pos (point)))
+       (agent-shell--record-following-windows)
+       (save-excursion
+         (insert (make-string (+ (window-body-height window) 5) ?\n) "end"))
+       (agent-shell--pin-following-windows)
+       (should (= (point) top-pos))
+       (should (= (window-start window) start-before))))
+   :draft "top"))
+
+(ert-deftest agent-shell--pin-following-windows-ignores-scroll-and-unfollowed-test ()
+  "Non-editing commands and scrolled-back windows are left alone."
+  (agent-shell-tests--with-pinned-draft
+   (lambda (window)
+     ;; Scrolling up without modifying text must not snap back.
+     (agent-shell--record-following-windows)
+     (set-window-start window (point-min) t)
+     (agent-shell--pin-following-windows)
+     (should (= (window-start window) (point-min)))
+     ;; Editing while not following (end out of view) must not snap back.
+     (agent-shell--record-following-windows)
+     (should-not agent-shell--pre-command-scroll-state)
+     (insert "\nline 1\nline 2\n")
+     (agent-shell--pin-following-windows)
+     (should (= (window-start window) (point-min)))
+     ;; Inhibiting auto-scroll records nothing even while following.
+     (agent-shell--pin-end-to-window-bottom (list window))
+     (let ((shell-maker-inhibit-auto-scroll t))
+       (agent-shell--record-following-windows)
+       (should-not agent-shell--pre-command-scroll-state)))
+   :draft "draft tail" :backward-chars 4))
+
 (ert-deftest agent-shell-update-text-pins-only-while-following-test ()
   "Plain text output pins the shell while following, and only then."
   (let ((update (lambda ()

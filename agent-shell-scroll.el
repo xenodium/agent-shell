@@ -26,6 +26,9 @@
 ;; Take `agent-shell--window-positions' before changing the buffer and
 ;; hand it to `agent-shell--restore-window-positions' after.
 ;;
+;; For interactive edits, pair `agent-shell--record-following-windows'
+;; with `agent-shell--pin-following-windows'.
+;;
 ;; Report issues at https://github.com/xenodium/agent-shell/issues
 
 ;;; Code:
@@ -44,6 +47,8 @@
 
 WINDOWS defaults to those with point at the end.  A buffer too short to
 fill its window still starts at the top.
+Leaves a window alone if pinning would hide its point (such as a draft
+taller than the window).
 
 Leaves a single blank line below the end, so scrolling back by a couple
 of lines hides it, which stops following (see
@@ -66,10 +71,12 @@ lines tall:
       ;; Not using `recenter': until the next redisplay, it has point moved
       ;; to the middle of the window if hidden.  That's so for a permission
       ;; request's button while chat mode has yet to redraw its labels.
-      (set-window-vscroll window 0 t)
-      (set-window-start window (agent-shell--window-start-displaying-buffer-end) t)
-      (set-window-parameter window 'agent-shell--pinned-start
-                            (copy-marker (window-start window))))))
+      (when-let* ((start (agent-shell--window-start-displaying-buffer-end))
+                  ((<= start (window-point window))))
+        (set-window-vscroll window 0 t)
+        (set-window-start window start t)
+        (set-window-parameter window 'agent-shell--pinned-start
+                              (copy-marker (window-start window)))))))
 
 (defun agent-shell--window-start-displaying-buffer-end ()
   "Return the `window-start' displaying the buffer's end at the bottom.
@@ -253,6 +260,45 @@ scrolled back."
         (set-window-parameter window 'agent-shell--jump-target nil)
       (set-window-parameter window 'agent-shell--jump-target (copy-marker position t))
       (agent-shell--show-jump-target window))))
+
+(defvar-local agent-shell--pre-command-scroll-state nil
+  "Following windows and edit tick captured before a command.
+
+An alist like:
+
+  ((:tick . 42)
+   (:windows . (#<window 3>)))")
+
+(defun agent-shell--record-following-windows ()
+  "Snapshot the edit tick and following windows before a command runs.
+
+Pair on `pre-command-hook' with `agent-shell--pin-following-windows'."
+  (setq agent-shell--pre-command-scroll-state
+        (save-restriction
+          (widen)
+          (when-let* ((windows (seq-filter
+                                (lambda (window)
+                                  (eq (agent-shell--window-scroll-action window) 'follow))
+                                (get-buffer-window-list nil 'no-mini 'visible))))
+            `((:tick . ,(buffer-chars-modified-tick))
+              (:windows . ,windows))))))
+
+(defun agent-shell--pin-following-windows ()
+  "Pin following windows after an edit pushes the buffer end out of view.
+
+Pair on `post-command-hook' with `agent-shell--record-following-windows'.
+For example, typing in the middle of a draft that wraps past the window
+bottom pins the end back in view as long as point still fits."
+  (when-let* ((state (prog1 agent-shell--pre-command-scroll-state
+                       (setq agent-shell--pre-command-scroll-state nil)))
+              ((/= (buffer-chars-modified-tick) (map-elt state :tick)))
+              (windows (seq-filter
+                        (lambda (window)
+                          (and (window-live-p window)
+                               (eq (window-buffer window) (current-buffer))
+                               (not (pos-visible-in-window-p (point-max) window))))
+                        (map-elt state :windows))))
+    (agent-shell--pin-end-to-window-bottom windows)))
 
 (provide 'agent-shell-scroll)
 
