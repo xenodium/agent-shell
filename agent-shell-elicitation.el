@@ -58,6 +58,7 @@
 ;;; Code:
 
 (require 'agent-shell-faces)
+(require 'agent-shell-scroll)
 (require 'agent-shell-ui)
 (require 'map)
 (require 'seq)
@@ -1483,9 +1484,7 @@ form has no controls left)."
                                         (next-single-property-change
                                          start 'agent-shell-elicitation-navigable nil end))))
                            (if (< stop end) stop start))))))
-    (goto-char found)
-    (dolist (window (get-buffer-window-list (current-buffer) nil t))
-      (set-window-point window found))
+    (agent-shell--jump-to-position found)
     found))
 
 (defun agent-shell-elicitation--read-string (prompt initial)
@@ -1725,9 +1724,7 @@ Returns non-nil if a form was found, nil otherwise."
   (interactive)
   (when-let* ((found (agent-shell-elicitation--latest-form-position)))
     (deactivate-mark)
-    (goto-char found)
-    (dolist (window (get-buffer-window-list (current-buffer) nil t))
-      (set-window-point window found))
+    (agent-shell--jump-to-position found)
     t))
 
 (provide 'agent-shell-elicitation)

@@ -47,7 +47,7 @@
 (eval-when-compile (require 'cl-lib))
 
 (declare-function agent-shell-chat--busy-frame "agent-shell-chat-mode")
-(declare-function agent-shell--pin-end-to-window-bottom "agent-shell")
+(declare-function agent-shell--pin-end-to-window-bottom "agent-shell-scroll")
 
 (defvar agent-shell-chat-mode)
 

@@ -41,6 +41,7 @@
 
 (require 'agent-shell-faces)
 (require 'agent-shell-prompt)
+(require 'agent-shell-scroll)
 (require 'map)
 (require 'seq)
 (eval-when-compile
@@ -52,7 +53,6 @@
 
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell-unsubscribe "agent-shell")
-(declare-function agent-shell--pin-end-to-window-bottom "agent-shell")
 (declare-function agent-shell--text-change-unsafe-p "agent-shell")
 
 (defvar agent-shell--state)
@@ -1238,7 +1238,7 @@ buffer otherwise."
       (if (agent-shell--text-change-unsafe-p)
           (setq agent-shell-chat--relabel-timer
                 (run-at-time 0.05 nil #'agent-shell-chat--relabel-buffer buffer))
-        (let ((follow-output (shell-maker--should-auto-scroll-p))
+        (let ((window-positions (agent-shell--window-positions))
               (from (when-let* ((change agent-shell-chat--earliest-change)
                                 (marker (agent-shell-chat--last-marker-start))
                                 ((<= marker change)))
@@ -1247,8 +1247,7 @@ buffer otherwise."
           (setq agent-shell-chat--earliest-change nil)
           (agent-shell-chat--relabel from)
           ;; Labels add lines, which can push the prompt out of view.
-          (when follow-output
-            (agent-shell--pin-end-to-window-bottom)))))))
+          (agent-shell--restore-window-positions window-positions))))))
 
 (defun agent-shell-chat--schedule-relabel (&rest _)
   "Schedule a coalesced, deferred relabel of the whole current buffer.

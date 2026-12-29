@@ -10650,7 +10650,7 @@ and its value returned."
   "Return the window start before and after output grows above it.
 
 Shows two blocks, starts the window at the second, then appends to the
-first, with `shell-maker--should-auto-scroll-p' returning FOLLOW-OUTPUT.
+first, following the end when FOLLOW-OUTPUT.
 Returns an alist like:
 
   ((:before . 3021) (:after . 3033))"
@@ -10679,8 +10679,8 @@ Returns an alist like:
                            (line-beginning-position))
                          t)
        (let ((before (window-start)))
-         (cl-letf (((symbol-function 'shell-maker--should-auto-scroll-p)
-                    (lambda () follow-output)))
+         (cl-letf (((symbol-function 'agent-shell--window-scroll-action)
+                    (lambda (_window) (when follow-output 'follow))))
            (agent-shell--update-fragment
             :state agent-shell--state
             :block-id "history"
@@ -10717,19 +10717,6 @@ view, so `eobp' alone must not decide."
                  (1- (window-body-height))))
       (should (eobp)))))
 
-(ert-deftest agent-shell-pin-end-to-window-bottom-unclips-last-line-test ()
-  "Pinning scrolls a line further when taller lines clip the last one."
-  (save-window-excursion
-    (with-temp-buffer
-      (switch-to-buffer (current-buffer))
-      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
-      ;; X, Y, RTOP, RBOT, ROWH and VPOS: 13 pixels clipped at the bottom.
-      (cl-letf (((symbol-function 'pos-visible-in-window-p)
-                 (lambda (&rest _) '(0 758 0 13 8 36))))
-        (agent-shell--pin-end-to-window-bottom))
-      (should (= (count-lines (window-start) (point-max))
-                 (- (window-body-height) 2))))))
-
 (ert-deftest agent-shell--print-prompt-pins-end-to-window-bottom-test ()
   "Submitting shows the new prompt with a blank line below it.
 Holds whatever `scroll-conservatively' is, as other packages reset it."
@@ -10749,6 +10736,36 @@ Holds whatever `scroll-conservatively' is, as other packages reset it."
                   (1- (window-body-height)))))
      :busy t)))
 
+(ert-deftest agent-shell-pin-end-to-window-bottom-avoids-recenter-test ()
+  "Pinning avoids `recenter', which has redisplay move a hidden point.
+That took point off a permission request's button in chat mode."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (let ((recentered nil)
+            (forced nil)
+            (set-start (symbol-function 'set-window-start)))
+        (cl-letf (((symbol-function 'recenter)
+                   (lambda (&rest _) (setq recentered t)))
+                  ((symbol-function 'set-window-start)
+                   (lambda (window start &optional noforce)
+                     (unless noforce
+                       (setq forced t))
+                     (funcall set-start window start noforce))))
+          (agent-shell--pin-end-to-window-bottom))
+        (should-not recentered)
+        (should-not forced)))))
+
+(ert-deftest agent-shell-pin-end-to-window-bottom-short-buffer-test ()
+  "A buffer too short to fill its window starts at the top."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "one\ntwo")
+      (agent-shell--pin-end-to-window-bottom)
+      (should (= (window-start) (point-min))))))
+
 (ert-deftest agent-shell-pin-end-to-window-bottom-skips-readers-test ()
   "A window whose point is not at the end stays where it was."
   (save-window-excursion
@@ -10764,20 +10781,393 @@ Holds whatever `scroll-conservatively' is, as other packages reset it."
 (cl-defun agent-shell-tests--pinned-buffers (&key follow-output viewport-buffer update)
   "Return the buffers pinned to the bottom by calling UPDATE in a shell.
 
-`shell-maker--should-auto-scroll-p' returns FOLLOW-OUTPUT throughout.
-VIEWPORT-BUFFER, when given, is the shell's viewport."
+Windows follow the end when FOLLOW-OUTPUT.  VIEWPORT-BUFFER, when given,
+is the shell's viewport, shown in its place."
   (let ((pinned nil))
+    (save-window-excursion
+      (agent-shell-tests--with-persistent-prompt-shell
+       (lambda ()
+         (set-window-buffer (selected-window) (or viewport-buffer (current-buffer)))
+         (cl-letf (((symbol-function 'agent-shell--window-scroll-action)
+                    (lambda (_window) (when follow-output 'follow)))
+                   ((symbol-function 'agent-shell-viewport--buffer)
+                    (lambda (&rest _) viewport-buffer))
+                   ((symbol-function 'agent-shell--pin-end-to-window-bottom)
+                    (lambda (&rest _) (push (current-buffer) pinned))))
+           (funcall update)))
+       :busy t))
+    pinned))
+
+(ert-deftest agent-shell--window-scroll-action-test ()
+  "Where point is, and whether the end is in view, decides what output does."
+  (save-window-excursion
     (agent-shell-tests--with-persistent-prompt-shell
      (lambda ()
-       (cl-letf (((symbol-function 'shell-maker--should-auto-scroll-p)
-                  (lambda () follow-output))
-                 ((symbol-function 'agent-shell-viewport--buffer)
-                  (lambda (&rest _) viewport-buffer))
-                 ((symbol-function 'agent-shell--pin-end-to-window-bottom)
-                  (lambda () (push (current-buffer) pinned))))
-         (funcall update)))
-     :busy t)
-    pinned))
+       (switch-to-buffer (current-buffer))
+       (insert "draft")
+       (dolist (case `(((:point . ,(point-max)) (:end-visible . t) (:action . follow))
+                       ((:point . ,(- (point-max) 2)) (:end-visible . t) (:action . follow))
+                       ;; Clipped by resizing the window.
+                       ((:point . ,(point-max)) (:end-visible . nil) (:action . follow))
+                       ((:point . ,(point-max)) (:end-visible . nil)
+                        (:scrolled-back . t) (:action . hold))
+                       ((:point . ,(- (point-max) 2)) (:end-visible . nil)
+                        (:scrolled-back . t) (:action . nil))
+                       ((:point . ,(point-min)) (:end-visible . nil)
+                        (:scrolled-back . t) (:action . hold))
+                       ;; A draft taller than the window.
+                       ((:point . ,(- (point-max) 2)) (:end-visible . nil) (:action . nil))
+                       ((:point . ,(car comint-last-prompt)) (:end-visible . t) (:action . nil))
+                       ((:point . ,(car comint-last-prompt)) (:end-visible . nil)
+                        (:scrolled-back . t) (:action . hold))
+                       ((:point . ,(point-min)) (:end-visible . t) (:action . nil))))
+         (goto-char (map-elt case :point))
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (_pos _window &optional partially)
+                      (or partially (map-elt case :end-visible))))
+                   ((symbol-function 'agent-shell--window-scrolled-back-p)
+                    (lambda (_window) (map-elt case :scrolled-back))))
+           (should (eq (agent-shell--window-scroll-action (selected-window))
+                       (map-elt case :action))))))
+     :busy t)))
+
+(ert-deftest agent-shell--window-scroll-action-inhibited-test ()
+  "Inhibiting auto-scroll skips the visibility checks altogether."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((shell-maker-inhibit-auto-scroll t)
+            (checked nil))
+        (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                   (lambda (&rest _) (setq checked t))))
+          (should-not (agent-shell--window-scroll-action (selected-window)))
+          (should-not checked))))))
+
+(cl-defun agent-shell-tests--request-permission-while-scrolled-back (&key lines chat viewport-buffer)
+  "Check a permission request takes point when scrolled back by LINES.
+
+Output landing right after must leave point on the request, and nothing
+may force the start the window was scrolled back to, which would keep
+the request out of view.
+
+With CHAT, labels are redrawn after each change, as chat mode does.
+VIEWPORT-BUFFER, when given, is the shell's viewport, shown in its place."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (let* ((shell-buffer (current-buffer))
+              (shown-buffer (or viewport-buffer shell-buffer))
+              (window (selected-window))
+              (forced nil)
+              (set-start (symbol-function 'set-window-start))
+              (relabel (lambda ()
+                         (when chat
+                           (agent-shell-chat--relabel-buffer shell-buffer))))
+              (output (lambda (block-id text)
+                        (agent-shell--update-fragment
+                         :state agent-shell--state
+                         :block-id block-id
+                         :body text
+                         :append t
+                         :expanded t
+                         :above-last-prompt t)
+                        (funcall relabel)))
+              (on-request-p (lambda ()
+                              (get-text-property (window-point window)
+                                                 'agent-shell-permission-button
+                                                 shown-buffer))))
+         (setq-local agent-shell-chat--labeled chat)
+         (set-window-buffer window shown-buffer)
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (pos window &rest _)
+                      (with-current-buffer (window-buffer window)
+                        (<= (window-start window)
+                            pos
+                            (save-excursion
+                              (goto-char (window-start window))
+                              (forward-line (1- (window-body-height window)))
+                              (line-end-position))))))
+                   ((symbol-function 'set-window-start)
+                    (lambda (window start &optional noforce)
+                      (unless noforce
+                        (setq forced t))
+                      (funcall set-start window start noforce)))
+                   ((symbol-function 'agent-shell--start-idle-timer) #'ignore)
+                   ((symbol-function 'agent-shell--text-change-unsafe-p) #'ignore)
+                   ((symbol-function 'agent-shell-viewport--buffer)
+                    (lambda (&rest _) viewport-buffer)))
+           (funcall output "earlier" (mapconcat #'number-to-string (number-sequence 1 200) "\n\n"))
+           (with-current-buffer shown-buffer
+             (agent-shell--jump-to-position (point-max))
+             (agent-shell--pin-end-to-window-bottom (list window))
+             (goto-char (window-start window))
+             (forward-line (- lines))
+             (set-window-start window (point))
+             (set-window-point window (point))
+             (should (eq (agent-shell--window-scroll-action window) 'hold)))
+           (setq forced nil)
+           (agent-shell--on-request
+            :state agent-shell--state
+            :acp-request '((id . "req-1")
+                           (method . "session/request_permission")
+                           (params . ((toolCall . ((toolCallId . "tc-1")
+                                                   (title . "Run command")
+                                                   (status . "pending")
+                                                   (kind . "execute")))
+                                      (options . [((kind . "allow_once")
+                                                   (name . "Allow")
+                                                   (optionId . "opt-allow"))])))))
+           (funcall relabel)
+           (should (funcall on-request-p))
+           (should (eq (with-current-buffer shown-buffer
+                         (agent-shell--window-scroll-action window))
+                       'jump))
+           (funcall output "later" "more output")
+           (should (funcall on-request-p))
+           ;; Like a tool running in parallel, above the request.
+           (funcall output "earlier" "\n\ngrows above")
+           (should (funcall on-request-p))
+           (should-not forced))))
+     :busy t)))
+
+(ert-deftest agent-shell-permission-request-while-scrolled-back-test ()
+  "A permission request takes point, however far the shell is scrolled back."
+  (dolist (lines '(3 300))
+    (agent-shell-tests--request-permission-while-scrolled-back :lines lines)))
+
+(ert-deftest agent-shell-permission-request-while-scrolled-back-chat-mode-test ()
+  "Redrawing chat labels leaves point on a permission request."
+  (dolist (lines '(3 300))
+    (agent-shell-tests--request-permission-while-scrolled-back :lines lines :chat t)))
+
+(ert-deftest agent-shell-permission-request-while-scrolled-back-viewport-test ()
+  "A permission request takes point in the viewport too."
+  (dolist (lines '(3 300))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'agent-shell-viewport--update-header) #'ignore))
+        (agent-shell-viewport-view-mode))
+      (agent-shell-tests--request-permission-while-scrolled-back
+       :lines lines :viewport-buffer (current-buffer)))))
+
+(ert-deftest agent-shell-permission-request-rerendered-keeps-point-on-it-test ()
+  "Re-rendering an open permission request leaves point on its button.
+Agents may send a tool call's command after requesting permission."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (let ((agent-shell--transcript-file nil)
+             (tool-call '((toolCallId . "tc-1")
+                          (title . "Run command")
+                          (status . "pending")
+                          (kind . "execute"))))
+         (cl-letf (((symbol-function 'agent-shell--start-idle-timer) #'ignore)
+                   ((symbol-function 'agent-shell-viewport--buffer) #'ignore))
+           (map-put! agent-shell--state :active-requests '(((:method . "session/prompt"))))
+           (agent-shell--on-request
+            :state agent-shell--state
+            :acp-request `((id . "req-1")
+                           (method . "session/request_permission")
+                           (params . ((toolCall . ,tool-call)
+                                      (options . [((kind . "allow_once")
+                                                   (name . "Allow")
+                                                   (optionId . "opt-allow"))])))))
+           (should (get-text-property (point) 'agent-shell-permission-button))
+           (agent-shell--on-notification
+            :state agent-shell--state
+            :acp-notification `((method . "session/update")
+                                (params . ((update . ((sessionUpdate . "tool_call_update")
+                                                      ,@tool-call
+                                                      (rawInput . ((command . "echo one\necho two")))))))))
+           (should (string-search "echo two" (buffer-string)))
+           (should (get-text-property (point) 'agent-shell-permission-button)))))
+     :busy t)))
+
+(ert-deftest agent-shell--jump-to-position-redraws-chat-labels-first-test ()
+  "Chat labels are redrawn before a jump, as they hide what's just added."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (setq-local agent-shell-chat--labeled t)
+      (let ((calls nil))
+        (cl-letf (((symbol-function 'agent-shell-chat--relabel-buffer)
+                   (lambda (_buffer) (push 'relabel calls)))
+                  ((symbol-function 'agent-shell--show-jump-target)
+                   (lambda (_window) (push 'show calls))))
+          (agent-shell--jump-to-position 100))
+        (should (equal (reverse calls) '(relabel show)))))))
+
+(ert-deftest agent-shell--show-jump-target-test ()
+  "A jump shows the end below it when it fits, else stays near the top."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (let ((jump (lambda (line)
+                    (goto-char (point-min))
+                    (forward-line (1- line))
+                    (agent-shell--jump-to-position (point))
+                    (should (= (line-number-at-pos) line)))))
+        (funcall jump 195)
+        (should (= (count-lines (window-start) (point-max))
+                   (1- (window-body-height))))
+        (funcall jump 50)
+        (should (= (line-number-at-pos (window-start)) 48))))))
+
+(ert-deftest agent-shell--window-jump-target-test ()
+  "A jump is kept in view until point moves off it."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (agent-shell--jump-to-position 100)
+      (should (eq (agent-shell--window-scroll-action (selected-window)) 'jump))
+      (save-excursion
+        (goto-char (point-min))
+        (insert "above\n"))
+      (should (= (agent-shell--window-jump-target (selected-window)) 106))
+      (goto-char (point-min))
+      (should-not (agent-shell--window-jump-target (selected-window)))
+      (agent-shell--jump-to-position (point-max))
+      (should (eq (agent-shell--window-scroll-action (selected-window)) 'follow)))))
+
+(ert-deftest agent-shell--render-pending-restore-leaves-point-at-prompt-test ()
+  "Replayed history lands above the prompt, with point left after it."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (map-put! agent-shell--state :pending-restore (agent-shell--make-pending-restore))
+       (agent-shell--append-restore-notification
+        agent-shell--state
+        (agent-shell-tests--make-session-update "user_message_chunk" "Hello"))
+       (cl-letf (((symbol-function 'agent-shell--create-bootstrapping-placeholders) #'ignore)
+                 ((symbol-function 'agent-shell--emit-event) #'ignore)
+                 ((symbol-function 'agent-shell--effective-restore-verbosity)
+                  (lambda (_state) 'last))
+                 ((symbol-function 'agent-shell--replay-turn)
+                  (lambda (state turn)
+                    (when turn
+                      (agent-shell--update-fragment
+                       :state state
+                       :block-id "replayed"
+                       :body (mapconcat (lambda (line)
+                                          (format "replayed %d" line))
+                                        (number-sequence 1 200)
+                                        "\n\n")
+                       :expanded t)))))
+         (agent-shell--render-pending-restore agent-shell--state))
+       (should (save-excursion
+                 (goto-char (car comint-last-prompt))
+                 (search-backward "replayed 200" nil t)))
+       (should (eobp))
+       (should (= (window-point) (point-max)))
+       (should (= (agent-shell--prompt-input-start) (point-max)))
+       (should (eq (agent-shell--window-scroll-action (selected-window)) 'follow))))))
+
+(ert-deftest agent-shell--window-scroll-action-ignores-unseen-point-test ()
+  "Point moved since the last redisplay isn't held back."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (cl-letf (((symbol-function 'pos-visible-in-window-p) #'ignore)
+                 ((symbol-function 'agent-shell--window-scrolled-back-p) #'always))
+         (should (eq (agent-shell--window-scroll-action (selected-window)) 'follow))
+         (goto-char (point-min))
+         (should-not (agent-shell--window-scroll-action (selected-window)))))
+     :busy t)))
+
+(ert-deftest agent-shell--window-scrolled-back-p-test ()
+  "Only a start before the pinned one counts as scrolled back."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (should-not (agent-shell--window-scrolled-back-p (selected-window)))
+      (agent-shell--pin-end-to-window-bottom)
+      (should-not (agent-shell--window-scrolled-back-p (selected-window)))
+      (save-excursion
+        (goto-char (point-min))
+        (insert "output above\n"))
+      (should-not (agent-shell--window-scrolled-back-p (selected-window)))
+      (set-window-start (selected-window) (- (window-start) 8) t)
+      (should (agent-shell--window-scrolled-back-p (selected-window))))))
+
+(ert-deftest agent-shell--restore-window-positions-never-forces-start-test ()
+  "Restoring a start never forces it, so point moved next is scrolled to."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dolist (case '(((:action . hold) (:vscrolls . ((5 t t))))
+                      ((:action . nil) (:vscrolls . nil))))
+        (let ((starts nil)
+              (vscrolls nil))
+          (cl-letf (((symbol-function 'set-window-start)
+                     (lambda (_window start &optional noforce)
+                       (push (list start noforce) starts)))
+                    ((symbol-function 'set-window-vscroll)
+                     (lambda (_window &rest args) (push args vscrolls))))
+            (agent-shell--restore-window-positions
+             `(((:window . ,(selected-window))
+                (:action . ,(map-elt case :action))
+                (:start . 7)
+                (:vscroll . 5)
+                (:from-end . 0)))))
+          (should (equal starts '((7 t))))
+          (should (equal vscrolls (map-elt case :vscrolls))))))))
+
+(ert-deftest agent-shell--jump-to-position-test ()
+  "Jumping moves point and ends holding a scrolled back window."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (agent-shell--pin-end-to-window-bottom)
+      (set-window-start (selected-window) (point-min) t)
+      (should (agent-shell--window-scrolled-back-p (selected-window)))
+      (agent-shell--jump-to-position 100)
+      (should (= (point) (window-point) 100))
+      (should-not (agent-shell--window-scrolled-back-p (selected-window))))))
+
+(ert-deftest agent-shell--restore-window-positions-shows-held-point-test ()
+  "Holding the view brings a point pushed out of it back in."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+      (cl-letf (((symbol-function 'pos-visible-in-window-p) #'ignore))
+        (agent-shell--restore-window-positions
+         `(((:window . ,(selected-window))
+            (:action . hold)
+            (:start . ,(point-min))
+            (:vscroll . 0)
+            (:from-end . 0)))))
+      (should (= (window-start) (point-min)))
+      (should (= (count-lines (point-min) (point))
+                 (/ (window-body-height) 2))))))
+
+(ert-deftest agent-shell-update-fragment-following-keeps-point-in-draft-test ()
+  "Following output leaves point where it was in the draft."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (insert "draft")
+       (backward-char 2)
+       (cl-letf (((symbol-function 'agent-shell--window-scroll-action)
+                  (lambda (_window) 'follow)))
+         (agent-shell--update-fragment
+          :state agent-shell--state
+          :block-id "burst"
+          :body (mapconcat #'number-to-string (number-sequence 1 200) "\n")
+          :expanded t
+          :above-last-prompt t))
+       (should (equal (buffer-substring-no-properties (point) (point-max)) "ft"))
+       (should (= (count-lines (window-start) (point-max))
+                  (1- (window-body-height)))))
+     :busy t)))
 
 (ert-deftest agent-shell-update-text-pins-only-while-following-test ()
   "Plain text output pins the shell while following, and only then."

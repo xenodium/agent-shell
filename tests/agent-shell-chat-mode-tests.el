@@ -1070,11 +1070,13 @@ and relabeling from the last end-of-prompt marker uncovers it."
     (dolist (follow-output '(t nil))
       (let ((pinned nil))
         (cl-letf (((symbol-function 'agent-shell--text-change-unsafe-p) #'ignore)
-                  ((symbol-function 'shell-maker--should-auto-scroll-p)
-                   (lambda () follow-output))
+                  ((symbol-function 'agent-shell--window-scroll-action)
+                   (lambda (_window) (when follow-output 'follow)))
                   ((symbol-function 'agent-shell--pin-end-to-window-bottom)
-                   (lambda () (setq pinned t))))
-          (agent-shell-chat--relabel-buffer (current-buffer)))
+                   (lambda (&rest _) (setq pinned t))))
+          (save-window-excursion
+            (set-window-buffer (selected-window) (current-buffer))
+            (agent-shell-chat--relabel-buffer (current-buffer))))
         (should (eq pinned follow-output))))))
 
 (ert-deftest agent-shell-chat-absorbs-leading-blank-lines-test ()

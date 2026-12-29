@@ -107,6 +107,7 @@
 (require 'agent-shell-prompt-queue)
 (require 'agent-shell-qoder)
 (require 'agent-shell-qwen)
+(require 'agent-shell-scroll)
 (require 'agent-shell-session-restore)
 (require 'agent-shell-styles)
 (require 'agent-shell-update)
@@ -4402,18 +4403,31 @@ Clears STATE's `:expanded-activity-group'."
            (when-let* ((tool-call-id (map-nested-elt acp-notification '(params update toolCallId)))
                        (tool-call (map-nested-elt state (list :tool-calls tool-call-id)))
                        ((map-elt tool-call :permission-request-id)))
-             (agent-shell--update-fragment
-              :state state
-              :block-id (format "permission-%s" tool-call-id)
-              :body (with-current-buffer (map-elt state :buffer)
-                      (agent-shell--make-tool-call-permission-text
-                       :tool-call tool-call
-                       :tool-call-id tool-call-id
-                       :client (map-elt state :client)
-                       :state state))
-              :expanded t
-              :navigation 'never
-              :above-last-prompt (not (agent-shell--active-requests-p state))))
+             (let ((buffers-on-button
+                    (seq-filter (lambda (buffer)
+                                  (and buffer
+                                       (with-current-buffer buffer
+                                         (get-text-property (point) 'agent-shell-permission-button))))
+                                (list (map-elt state :buffer)
+                                      (agent-shell-viewport--buffer
+                                       :shell-buffer (map-elt state :buffer)
+                                       :existing-only t)))))
+               (agent-shell--update-fragment
+                :state state
+                :block-id (format "permission-%s" tool-call-id)
+                :body (with-current-buffer (map-elt state :buffer)
+                        (agent-shell--make-tool-call-permission-text
+                         :tool-call tool-call
+                         :tool-call-id tool-call-id
+                         :client (map-elt state :client)
+                         :state state))
+                :expanded t
+                :navigation 'never
+                :above-last-prompt (not (agent-shell--active-requests-p state)))
+               ;; The buttons were replaced, along with where point was.
+               (dolist (buffer buffers-on-button)
+                 (with-current-buffer buffer
+                   (agent-shell-jump-to-latest-permission-button-row)))))
            (agent-shell--cancel-idle-timer)
            (agent-shell--emit-event
             :event 'tool-call-update
@@ -6616,37 +6630,6 @@ different fragment or CREATE-NEW flushes the previous batch first."
       (map-put! state :stream-render-pending chunk)
       (agent-shell--arm-stream-render-timer state)))))
 
-(defun agent-shell--pin-end-to-window-bottom ()
-  "Show the end of the current buffer at the bottom of its windows.
-
-Only windows with point at the end are pinned.  A buffer too short to
-fill its window still starts at the top.
-
-Leaves a single blank line below the end, so scrolling back by a couple
-of lines hides it and `shell-maker--should-auto-scroll-p' stops
-following.  For example, in a window six lines tall:
-
-  before          after
-
-  | line 5   |    | line 4   |
-  | line 6   |    | line 5   |
-  | line 7   |    | line 6   |
-  | > prompt |    | line 7   |
-  |          |    | > prompt |
-  |          |    |          |"
-  (dolist (window (get-buffer-window-list nil 'no-mini))
-    (when (= (window-point window) (point-max))
-      (with-selected-window window
-        (recenter (- -2 scroll-margin))
-        ;; Taller lines (like chat mode labels) can leave the last line
-        ;; clipped, which redisplay fixes by recentering point.
-        (when (> (or (nth 3 (pos-visible-in-window-p (point-max) window t)) 0) 0)
-          (set-window-start window
-                            (save-excursion
-                              (goto-char (window-start))
-                              (vertical-motion 1)
-                              (point))))))))
-
 (cl-defun agent-shell--update-fragment (&key state namespace-id block-id label-left label-right
                                              body append create-new navigation expanded
                                              render-body-images above-last-prompt
@@ -6707,11 +6690,10 @@ with GROUP-EXPANDED as the group's initial fold state."
               ((with-current-buffer viewport-buffer
                  (derived-mode-p 'agent-shell-viewport-view-mode))))
     (with-current-buffer viewport-buffer
-      (let* ((buffer-undo-list t)
-             (inhibit-read-only t)
-             (auto-scroll (shell-maker--should-auto-scroll-p))
-             (window (get-buffer-window (current-buffer)))
-             (saved-window-start (and window (window-start window))))
+      (let ((buffer-undo-list t)
+            (inhibit-read-only t)
+            (auto-scroll (shell-maker--should-auto-scroll-p))
+            (window-positions (agent-shell--window-positions)))
         (when-let* ((range (agent-shell-ui-update-fragment
                             (agent-shell-ui-make-fragment-model
                              :namespace-id (or namespace-id
@@ -6764,21 +6746,15 @@ with GROUP-EXPANDED as the group's initial fold state."
         ;; for a reader scrolled back.  While following, output growing
         ;; above it legitimately moves it, and restoring would make the
         ;; window jump (see #964).
-        (cond (auto-scroll
-               (agent-shell--pin-end-to-window-bottom))
-              (window
-               (set-window-start window saved-window-start t))))))
+        (agent-shell--restore-window-positions window-positions))))
   (with-current-buffer (map-elt state :buffer)
     (unless (and (derived-mode-p 'agent-shell-mode)
                  (equal (current-buffer)
                         (map-elt state :buffer)))
       (error "Editing the wrong buffer: %s" (current-buffer)))
     (let* ((buffer-undo-list t)
-           (window (get-buffer-window (current-buffer)))
            (auto-scroll (eobp))
-           ;; Unlike `auto-scroll', also nil when the user scrolled the
-           ;; window back while leaving point at the end.
-           (follow-output (shell-maker--should-auto-scroll-p))
+           (window-positions (agent-shell--window-positions))
            ;; Land the content above the active prompt.  Falls back to the
            ;; normal in-line path when no live prompt sits at the buffer
            ;; end, which only happens with the persistent prompt off: with
@@ -6792,8 +6768,7 @@ with GROUP-EXPANDED as the group's initial fold state."
                             (agent-shell--position-for-restore
                              :position (mark t)
                              :prompt-start late-prompt-start)))
-           (saved-mark-active mark-active)
-           (saved-window-start (and window (window-start window))))
+           (saved-mark-active mark-active))
       (agent-shell--with-buffer-narrowed-to late-prompt-start
         (shell-maker-with-auto-scroll-edit
          (when-let* ((range (agent-shell-ui-update-fragment
@@ -6876,10 +6851,7 @@ with GROUP-EXPANDED as the group's initial fold state."
         (setq mark-active saved-mark-active))
       ;; Same as the viewport above: restore for a reader scrolled
       ;; back, never while following (see #964).
-      (cond (follow-output
-             (agent-shell--pin-end-to-window-bottom))
-            (window
-             (set-window-start window saved-window-start t)))
+      (agent-shell--restore-window-positions window-positions)
       (when (markerp saved-point)
         (set-marker saved-point nil))
       (when (markerp saved-mark)
@@ -6922,7 +6894,7 @@ which mid-turn is past whatever the user is typing."
            :no-undo t))))
     (with-current-buffer (map-elt state :buffer)
       (let ((auto-scroll (eobp))
-            (follow-output (shell-maker--should-auto-scroll-p))
+            (window-positions (agent-shell--window-positions))
             (late-prompt-start (and agent-shell-persistent-prompt-enabled
                                     (agent-shell--live-prompt-start))))
         (agent-shell--with-buffer-narrowed-to late-prompt-start
@@ -6940,8 +6912,7 @@ which mid-turn is past whatever the user is typing."
         ;; user was.
         (when (and late-prompt-start auto-scroll)
           (goto-char (point-max)))
-        (when follow-output
-          (agent-shell--pin-end-to-window-bottom))
+        (agent-shell--restore-window-positions window-positions)
         ;; Rendering above the prompt pushed any unsubmitted input down, so
         ;; the undo entries recorded for it point at the shifted text.
         (when late-prompt-start
@@ -11959,14 +11930,12 @@ Returns non-nil if a permission button was found, nil otherwise."
                        (goto-char (point-max))
                        (agent-shell-previous-permission-button))))
     (deactivate-mark)
-    (let ((target (save-excursion
-                    (goto-char found)
-                    (beginning-of-line)
-                    (agent-shell-next-permission-button)
-                    (point))))
-      (goto-char target)
-      (dolist (window (get-buffer-window-list (current-buffer) nil t))
-        (set-window-point window target)))
+    (agent-shell--jump-to-position
+     (save-excursion
+       (goto-char found)
+       (beginning-of-line)
+       (agent-shell-next-permission-button)
+       (point)))
     t))
 
 (defun agent-shell--jump-to-latest-pending-prompt ()
@@ -12006,9 +11975,7 @@ buffer, across frames."
      (form
       (agent-shell-elicitation-jump-to-latest-form))
      (t
-      (goto-char (point-max))
-      (dolist (window (get-buffer-window-list (current-buffer) nil t))
-        (set-window-point window (point-max)))))))
+      (agent-shell--jump-to-position (point-max))))))
 
 (cl-defun agent-shell--jump-to-latest-pending-prompt-in-all-buffers (&key state)
   "Jump to the latest pending prompt in STATE's shell buffer and viewport.
