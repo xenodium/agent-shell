@@ -48,6 +48,21 @@
 (defvar agent-shell-buffer-name-format)
 (defvar agent-shell-prefer-viewport-interaction)
 
+(defcustom agent-shell-remember-sessions t
+  "Whether to save open sessions and offer to restore them later.
+
+When non-nil, the sessions of open shells are saved automatically, and
+starting a shell after restarting Emacs offers to restore them.
+
+Set to nil if running multiple Emacs instances, as they share the same
+saved sessions.  Otherwise, an instance may offer to restore sessions
+still open in another, or overwrite that instance's saved sessions.
+
+`agent-shell-save-sessions' and `agent-shell-restore-sessions' work
+either way."
+  :type 'boolean
+  :group 'agent-shell)
+
 (defvar agent-shell--emacs-exiting nil
   "Non-nil once Emacs is exiting, so killing shells keeps them saved.")
 
@@ -135,8 +150,10 @@ For example, \"/home/user/.emacs.d/agent-shell/sessions.eld\"."
 
 Written to `agent-shell--saved-sessions-file' (see
 `agent-shell--write-sessions'), replacing any saved earlier.  With none
-to save, the file is deleted instead.  Skipped in batch mode."
-  (unless noninteractive
+to save, the file is deleted instead.  Skipped in batch mode and when
+`agent-shell-remember-sessions' is nil, leaving the file as is."
+  (when (and agent-shell-remember-sessions
+             (not noninteractive))
     (with-demoted-errors "agent-shell: Could not save sessions: %S"
       (if-let* ((sessions (seq-keep #'agent-shell--restorable-session
                                     (agent-shell-buffers))))
@@ -378,8 +395,10 @@ another command.
 
 Also offered before starting any shell (see `agent-shell--start'), as
 saving that shell's session would otherwise overwrite them.  Skipped in
-batch mode and while restoring."
-  (when (and (not noninteractive)
+batch mode, while restoring and when `agent-shell-remember-sessions' is
+nil."
+  (when (and agent-shell-remember-sessions
+             (not noninteractive)
              (not agent-shell--restoring-sessions)
              (not (agent-shell-buffers))
              (agent-shell--read-saved-sessions (agent-shell--saved-sessions-file)))

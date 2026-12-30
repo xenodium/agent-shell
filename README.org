@@ -1375,6 +1375,7 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-qwen-acp-command                     | Command and parameters for the Qwen Code client.                                |
 | agent-shell-qwen-authentication                  | Configuration for Qwen Code authentication.                                     |
 | agent-shell-qwen-environment                     | Environment variables for the Qwen Code client.                                 |
+| agent-shell-remember-sessions                    | Whether to save open sessions and offer to restore them later.                  |
 | agent-shell-screenshot-command                   | The program to use for capturing screenshots.                                   |
 | agent-shell-section-functions                    | Abnormal hook run after overlays are applied (experimental).                    |
 | agent-shell-session-choices-function             | Function to transform the choices offered when starting a shell.                |

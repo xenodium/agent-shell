@@ -127,6 +127,33 @@ Used means resumed into the shell, or prompted from it."
           (should-not (file-exists-p saved-sessions-file)))
       (kill-buffer shell))))
 
+(ert-deftest agent-shell--save-sessions-not-remembered-test ()
+  "Test the saved sessions file is left as is when not remembering sessions."
+  (let* ((saved-sessions-file (make-temp-file "sessions" nil ".eld"))
+         (noninteractive nil)
+         (agent-shell-remember-sessions nil)
+         (saved '(((:session-id . "from-another-emacs"))))
+         (shell (agent-shell-session-restore-tests--make-shell
+                 :session-id "restorable" :supports-session-load t
+                 :request-count 1))
+         (shells (list shell)))
+    (agent-shell--write-sessions :sessions saved :file saved-sessions-file)
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--saved-sessions-file)
+                   (lambda () saved-sessions-file))
+                  ((symbol-function 'agent-shell-buffers) (lambda () shells)))
+          (agent-shell--save-sessions)
+          (should (equal (agent-shell--read-saved-sessions saved-sessions-file)
+                         saved))
+          ;; Without sessions to save, the file isn't deleted either.
+          (setq shells nil)
+          (agent-shell--save-sessions)
+          (should (equal (agent-shell--read-saved-sessions saved-sessions-file)
+                         saved)))
+      (kill-buffer shell)
+      (when (file-exists-p saved-sessions-file)
+        (delete-file saved-sessions-file)))))
+
 (ert-deftest agent-shell--schedule-save-sessions-test ()
   "Test scheduled saves run once, leaving out killed shells.
 
@@ -532,7 +559,7 @@ Asks before overwriting, and errors without any session to save."
 (ert-deftest agent-shell--offer-saved-sessions-test ()
   "Test saved sessions are offered only with none open and some saved.
 
-Never in batch mode or while restoring."
+Never in batch mode, while restoring or when not remembering sessions."
   (let ((saved-sessions-file (make-temp-file "sessions" nil ".eld"))
         (noninteractive nil)
         (agent-shell--restoring-sessions nil)
@@ -563,6 +590,8 @@ Never in batch mode or while restoring."
           (let ((noninteractive t))
             (should-not (agent-shell--offer-saved-sessions)))
           (let ((agent-shell--restoring-sessions t))
+            (should-not (agent-shell--offer-saved-sessions)))
+          (let ((agent-shell-remember-sessions nil))
             (should-not (agent-shell--offer-saved-sessions)))
           (should-not offered)
           ;; Declined, or every session skipped.
