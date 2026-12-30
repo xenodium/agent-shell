@@ -7660,7 +7660,8 @@ keeps entries fresh."
       ((or 'none (pred null)) nil)
       ('text text-header)
       ('graphical
-       (if (image-type-available-p 'svg)
+       (if (and (display-images-p)
+                (image-type-available-p 'svg))
            ;; +------+
            ;; | icon | Top text line
            ;; |      | Bottom text line
