@@ -5,7 +5,7 @@
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
 ;; Version: 1.1.16
-;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.6") (acp "0.21.1"))
+;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.7") (acp "0.21.1"))
 
 (defconst agent-shell--version "1.1.16")
 
@@ -14,7 +14,7 @@
 ;; header on install; those that only resolve dependency names (straight.el,
 ;; for one) leave `agent-shell--start' as the sole check, so keep these two
 ;; in sync with it.
-(defconst agent-shell--shell-maker-minimum-version "0.98.6")
+(defconst agent-shell--shell-maker-minimum-version "0.98.7")
 
 (defconst agent-shell--acp-minimum-version "0.21.1")
 
@@ -3287,6 +3287,7 @@ See also `agent-shell-confirm-interrupt'."
    :name "agent"
    ;; Alongside `agent-shell--global-file' files.
    :files-dir-name "agent-shell"
+   :omit-history t
    :prompt prompt
    :prompt-regexp prompt-regexp
    :execute-command
