@@ -4984,7 +4984,8 @@ buffer."
   "Return the `agent-shell' cache directory, creating it if needed.
 
 The base location is system-dependent and honors `XDG_CACHE_HOME'
-when set.  COMPONENTS, if given, name a subdirectory beneath the
+when set, falling back to `shell-maker-root-path' on systems without
+a known cache location.  COMPONENTS, if given, name a subdirectory beneath the
 cache directory, which is created as well.  Return the absolute
 path of the resulting directory."
   (let* ((base (or (getenv "XDG_CACHE_HOME")
@@ -4995,10 +4996,27 @@ path of the resulting directory."
                      ('android (getenv "TMPDIR"))
                      ((or 'ms-dos 'cygwin 'haiku) nil)
                      (_ (expand-file-name ".cache" "~")))
-                   (expand-file-name "cache" user-emacs-directory)))
+                   (expand-file-name "cache" shell-maker-root-path)))
          (cache-dir (apply #'file-name-concat base "agent-shell" components)))
     (make-directory cache-dir t)
     cache-dir))
+
+(defun agent-shell--global-file (&rest components)
+  "Return path to the global file named by COMPONENTS.
+
+Global files are shared across projects and live under
+`shell-maker-root-path'.  See `agent-shell--dot-subdir' for per-project
+data.
+
+For example:
+
+  (agent-shell--global-file \"sessions.eld\")
+  => \"/home/user/.emacs.d/agent-shell/sessions.eld\"
+
+  (agent-shell--global-file \"links\" \"opened.eld\")
+  => \"/home/user/.emacs.d/agent-shell/links/opened.eld\""
+  (expand-file-name (apply #'file-name-concat "agent-shell" components)
+                    shell-maker-root-path))
 
 (defun agent-shell--stop-reason-description (stop-reason)
   "Return a human-readable text description for STOP-REASON.
@@ -6089,7 +6107,7 @@ own banner, passing along their shell-maker config."
       "- `2026-12-19` [agent-shell 1.0](https://xenodium.com/agent-shell-1-0){tracking-label=\"(new)\"}
 - `2026-11-19` [agent-shell 0.98 updates](https://xenodium.com/agent-shell-0-98-updates){tracking-label=\"(new)\"}
 - `2026-10-13` [agent-shell 0.87 updates](https://xenodium.com/agent-shell-0-87-updates){tracking-label=\"(new)\"}"
-      :tracking-file (locate-user-emacs-file "agent-shell/markdown-links.eld")))
+      :tracking-file (agent-shell--global-file "markdown-links.eld")))
    "\n\n"
    "       FUNDING\n\n"
    "       Tokens keep your agents running. Sponsors keep agent-shell running.\n\n"

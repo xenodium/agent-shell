@@ -36,6 +36,7 @@
 (require 'seq)
 
 (declare-function agent-shell--display-buffer "agent-shell")
+(declare-function agent-shell--global-file "agent-shell")
 (declare-function agent-shell--resolve-config-designator "agent-shell")
 (declare-function agent-shell--start "agent-shell")
 (declare-function agent-shell--upgrade-base-buffer-name "agent-shell-buffer-name")
@@ -46,13 +47,6 @@
 (defvar agent-shell--state)
 (defvar agent-shell-buffer-name-format)
 (defvar agent-shell-prefer-viewport-interaction)
-
-(defvar agent-shell--saved-sessions-file
-  (locate-user-emacs-file "agent-shell/sessions.eld")
-  "File holding the sessions of shells open when Emacs last exited.
-
-Kept up to date while shells run (see `agent-shell--schedule-save-sessions'),
-so it survives Emacs crashing too.")
 
 (defvar agent-shell--emacs-exiting nil
   "Non-nil once Emacs is exiting, so killing shells keeps them saved.")
@@ -127,6 +121,15 @@ holds:
           (print-level nil))
       (prin1 sessions (current-buffer)))))
 
+(defun agent-shell--saved-sessions-file ()
+  "Return the file holding the sessions of shells open when Emacs last exited.
+
+Kept up to date while shells run (see `agent-shell--schedule-save-sessions'),
+so it survives Emacs crashing too.
+
+For example, \"/home/user/.emacs.d/agent-shell/sessions.eld\"."
+  (agent-shell--global-file "sessions.eld"))
+
 (defun agent-shell--save-sessions ()
   "Save the restorable sessions of all shells for the next Emacs.
 
@@ -138,9 +141,9 @@ to save, the file is deleted instead.  Skipped in batch mode."
       (if-let* ((sessions (seq-keep #'agent-shell--restorable-session
                                     (agent-shell-buffers))))
           (agent-shell--write-sessions :sessions sessions
-                                       :file agent-shell--saved-sessions-file)
-        (when (file-exists-p agent-shell--saved-sessions-file)
-          (delete-file agent-shell--saved-sessions-file))))))
+                                       :file (agent-shell--saved-sessions-file))
+        (when (file-exists-p (agent-shell--saved-sessions-file))
+          (delete-file (agent-shell--saved-sessions-file)))))))
 
 (defun agent-shell--schedule-save-sessions ()
   "Schedule saving sessions as `agent-shell--save-sessions' does.
@@ -311,13 +314,13 @@ See `agent-shell-restore-sessions' to restore sessions saved with
   (interactive)
   (let ((sessions (or (seq-remove #'agent-shell--session-open-p
                                   (agent-shell--read-saved-sessions
-                                   agent-shell--saved-sessions-file))
+                                   (agent-shell--saved-sessions-file)))
                       (user-error "No sessions to restore"))))
     (when (y-or-n-p (format "Restore %d agent-shell session%s?"
                             (seq-length sessions)
                             (if (= (seq-length sessions) 1) "" "s")))
       (agent-shell--restore-sessions sessions))
-    (delete-file agent-shell--saved-sessions-file)))
+    (delete-file (agent-shell--saved-sessions-file))))
 
 ;;;###autoload
 (defun agent-shell-save-sessions (file)
@@ -379,7 +382,7 @@ batch mode and while restoring."
   (when (and (not noninteractive)
              (not agent-shell--restoring-sessions)
              (not (agent-shell-buffers))
-             (agent-shell--read-saved-sessions agent-shell--saved-sessions-file))
+             (agent-shell--read-saved-sessions (agent-shell--saved-sessions-file)))
     (agent-shell-restore-all-sessions)
     (agent-shell-buffers)))
 

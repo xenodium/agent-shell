@@ -6673,6 +6673,40 @@ A decorator returning nil or erroring leaves the request unchanged."
         (should (string-match-p "<tspan[^>]*fill=\"#00ff00\"[^>]*>Edit"
                                 svg-data))))))
 
+;;; Tests for agent-shell--global-file
+
+(ert-deftest agent-shell--global-file-test ()
+  "Test COMPONENTS are joined under `shell-maker-root-path'."
+  (let ((shell-maker-root-path "/state/"))
+    (should (equal (agent-shell--global-file "sessions.eld")
+                   (expand-file-name "/state/agent-shell/sessions.eld")))
+    (should (equal (agent-shell--global-file "links" "opened.eld")
+                   (expand-file-name "/state/agent-shell/links/opened.eld")))))
+
+(ert-deftest agent-shell-welcome-message-tracks-links-under-root-path-test ()
+  "Test the welcome message tracks opened links under `shell-maker-root-path'."
+  (let ((shell-maker-root-path "/state/")
+        (tracking-files nil))
+    (cl-letf (((symbol-function 'agent-shell-markdown-convert)
+               (lambda (markdown &rest args)
+                 (push (plist-get args :tracking-file) tracking-files)
+                 markdown)))
+      (agent-shell-welcome-message nil)
+      (should (equal tracking-files
+                     (list (expand-file-name
+                            "/state/agent-shell/markdown-links.eld")))))))
+
+;;; Tests for agent-shell-cache-dir
+
+(ert-deftest agent-shell-cache-dir-falls-back-to-root-path-test ()
+  "Test systems without a cache location use `shell-maker-root-path'."
+  (let ((shell-maker-root-path "/state/")
+        (system-type 'haiku)
+        (process-environment (cons "XDG_CACHE_HOME" process-environment)))
+    (cl-letf (((symbol-function 'make-directory) #'ignore))
+      (should (equal (agent-shell-cache-dir "content")
+                     (expand-file-name "/state/cache/agent-shell/content"))))))
+
 ;;; Tests for agent-shell--dot-subdir-in-repo
 
 (ert-deftest agent-shell--dot-subdir-in-repo-returns-path-test ()
