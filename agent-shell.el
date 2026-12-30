@@ -4,17 +4,17 @@
 
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
-;; Version: 1.1.16
-;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.7") (acp "0.21.1"))
+;; Version: 1.1.17
+;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.8") (acp "0.21.1"))
 
-(defconst agent-shell--version "1.1.16")
+(defconst agent-shell--version "1.1.17")
 
 ;; Minimum dependency versions, as declared in the `Package-Requires'
 ;; header above.  Package managers that resolve versions enforce the
 ;; header on install; those that only resolve dependency names (straight.el,
 ;; for one) leave `agent-shell--start' as the sole check, so keep these two
 ;; in sync with it.
-(defconst agent-shell--shell-maker-minimum-version "0.98.7")
+(defconst agent-shell--shell-maker-minimum-version "0.98.8")
 
 (defconst agent-shell--acp-minimum-version "0.21.1")
 
