@@ -1768,6 +1768,41 @@ compose buffer keeps its draft in place and stays in edit mode."
           ;; No snapshot is needed since nothing was wiped.
           (should-not agent-shell-viewport--compose-snapshot))))))
 
+(ert-deftest agent-shell-viewport-search-history-test ()
+  "Candidates are offered newest first, without repeats."
+  (let ((agent-shell-header-style 'graphical)
+        (shell-buffer (generate-new-buffer " *test-shell*"))
+        (offered))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-viewport--shell-buffer)
+                   (lambda (&rest _) shell-buffer))
+                  ((symbol-function 'agent-shell-viewport--position)
+                   (lambda (&rest _) nil))
+                  ((symbol-function 'agent-shell-viewport--update-header)
+                   (lambda (&rest _) nil))
+                  ((symbol-function 'completing-read)
+                   (lambda (_prompt collection &rest _)
+                     ;; Completion UIs query from the minibuffer, where
+                     ;; `comint-input-ring' isn't the shell's.
+                     (with-temp-buffer
+                       (setq offered
+                             (funcall (completion-metadata-get
+                                       (completion-metadata "" collection nil)
+                                       'display-sort-function)
+                                      (all-completions "" collection))))
+                     "cc")))
+          (with-current-buffer shell-buffer
+            (setq-local comint-input-ring (make-ring 10))
+            (seq-do (lambda (input)
+                      (ring-insert comint-input-ring input))
+                    '("bbb" "a" "" "cc" "a")))
+          (with-temp-buffer
+            (agent-shell-viewport-edit-mode)
+            (agent-shell-viewport-search-history)
+            (should (equal offered '("a" "cc" "bbb")))
+            (should (equal (buffer-string) "cc"))))
+      (kill-buffer shell-buffer))))
+
 (ert-deftest agent-shell-viewport-compose-send-and-dismiss-test ()
   "Composed prompts are sent, cleared, and dismissed or kept.
 

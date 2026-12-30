@@ -621,13 +621,21 @@ Optionally set its PROMPT and RESPONSE."
   (unless (derived-mode-p 'agent-shell-viewport-edit-mode)
     (user-error "Not in a shell viewport buffer"))
   (insert (with-current-buffer (agent-shell-viewport--shell-buffer)
-            (completing-read
-             "History: "
-             (delete-dups
-              (seq-filter
-               (lambda (item)
-                 (not (string-empty-p item)))
-               (ring-elements comint-input-ring))) nil t))))
+            (let ((items (delete-dups
+                          (seq-filter
+                           (lambda (item)
+                             (not (string-empty-p item)))
+                           (ring-elements comint-input-ring)))))
+              (completing-read
+               "History: "
+               ;; Keep newest first, as completion UIs may re-sort
+               ;; otherwise.
+               (lambda (string pred action)
+                 (if (eq action 'metadata)
+                     '(metadata (display-sort-function . identity)
+                                (cycle-sort-function . identity))
+                   (complete-with-action action items string pred)))
+               nil t)))))
 
 (defun agent-shell-viewport-compose-peek-last ()
   "Save compose buffer snapshot and peek at the last interaction."
