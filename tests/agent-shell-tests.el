@@ -11166,6 +11166,88 @@ Agents may send a tool call's command after requesting permission."
         (funcall jump 50)
         (should (= (line-number-at-pos (window-start)) 48))))))
 
+(ert-deftest agent-shell--show-input-test ()
+  "Input is shown as far as fits from point onwards, unless in view."
+  (dolist (case '(((:lines . 5) (:in-view . nil) (:shows . end))
+                  ((:lines . 100) (:in-view . nil) (:shows . point))
+                  ((:lines . 5) (:in-view . t) (:shows . nil))))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert (mapconcat #'number-to-string (number-sequence 1 200) "\n"))
+        (save-excursion
+          (insert (make-string (map-elt case :lines) ?\n)))
+        (set-window-start nil (point-min) t)
+        (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                   (lambda (&rest _) (map-elt case :in-view))))
+          (agent-shell--show-input))
+        (should (= (line-number-at-pos) 200))
+        (should (= (window-start)
+                   (pcase (map-elt case :shows)
+                     ('end (agent-shell--window-start-displaying-buffer-end))
+                     ('point (pos-bol -1))
+                     (_ (point-min)))))))))
+
+(ert-deftest agent-shell--insert-to-shell-buffer-shows-text-test ()
+  "Sent text is scrolled to and stays so as output arrives.
+Text inserted without focus leaves the window alone."
+  (dolist (no-focus '(nil t))
+    (save-window-excursion
+      (agent-shell-tests--with-persistent-prompt-shell
+       (lambda ()
+         (switch-to-buffer (current-buffer))
+         (agent-shell--update-fragment
+          :state agent-shell--state
+          :block-id "history"
+          :body (mapconcat #'number-to-string (number-sequence 1 100) "\n")
+          :expanded t)
+         (set-window-start nil (point-min) t)
+         (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                    (lambda (_pos &optional _window partially) partially)))
+           (agent-shell--insert-to-shell-buffer
+            :text (mapconcat #'number-to-string (number-sequence 1 100) "\n")
+            :shell-buffer (current-buffer)
+            :no-focus no-focus)
+           (if no-focus
+               (should (= (window-start) (point-min)))
+             (should (= (point) (agent-shell--prompt-input-start)))
+             (should (= (window-start) (pos-bol -1)))
+             (agent-shell--update-fragment
+              :state agent-shell--state
+              :block-id "more"
+              :body "one\ntwo\nthree"
+              :expanded t)
+             (should (= (point) (agent-shell--prompt-input-start)))
+             (should (= (window-start) (pos-bol -1))))))
+       :busy t))))
+
+(ert-deftest agent-shell-viewport--show-buffer-shows-text-test ()
+  "Text appended to a draft is scrolled to in the compose buffer."
+  (let* ((agent-shell-file-completion-enabled nil)
+         (shell-buffer (generate-new-buffer "*agent-shell scroll test*"))
+         (viewport-buffer (generate-new-buffer "*agent-shell scroll test* [viewport]"))
+         (lines (mapconcat #'number-to-string (number-sequence 1 100) "\n")))
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _) viewport-buffer))
+                    ((symbol-function 'agent-shell-viewport--busy-p) #'ignore)
+                    ((symbol-function 'agent-shell-viewport--position) #'ignore)
+                    ((symbol-function 'agent-shell-viewport--update-header) #'ignore)
+                    ((symbol-function 'pos-visible-in-window-p) #'ignore))
+            (switch-to-buffer viewport-buffer)
+            (agent-shell-viewport-edit-mode)
+            (agent-shell-viewport--initialize)
+            (insert lines)
+            (set-window-start nil (point-min) t)
+            (agent-shell-viewport--show-buffer :append lines
+                                               :shell-buffer shell-buffer)
+            ;; Layout newline, draft and a blank line come before.
+            (should (= (line-number-at-pos) 103))
+            (should (= (window-start) (pos-bol -1)))))
+      (kill-buffer viewport-buffer)
+      (kill-buffer shell-buffer))))
+
 (ert-deftest agent-shell--window-jump-target-test ()
   "A jump is kept in view until point moves off it."
   (save-window-excursion

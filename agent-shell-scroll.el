@@ -255,12 +255,46 @@ scrolled back."
   (when agent-shell-chat--labeled
     (agent-shell-chat--relabel-buffer (current-buffer)))
   (dolist (window (get-buffer-window-list nil nil t))
-    (set-window-parameter window 'agent-shell--pinned-start nil)
-    (set-window-point window position)
-    (if (= position (point-max))
-        (set-window-parameter window 'agent-shell--jump-target nil)
-      (set-window-parameter window 'agent-shell--jump-target (copy-marker position t))
-      (agent-shell--show-jump-target window))))
+    (agent-shell--jump-window-to-position window position)))
+
+(defun agent-shell--jump-window-to-position (window position)
+  "Move point to POSITION in WINDOW, showing the current buffer.
+
+See `agent-shell--jump-to-position', which does so in every window.
+
+For example, with POSITION on line 50 of a 200 line buffer, WINDOW
+starts at line 48, with point on line 50."
+  (set-window-parameter window 'agent-shell--pinned-start nil)
+  (set-window-point window position)
+  (if (= position (point-max))
+      (set-window-parameter window 'agent-shell--jump-target nil)
+    (set-window-parameter window 'agent-shell--jump-target (copy-marker position t))
+    (agent-shell--show-jump-target window)))
+
+(defun agent-shell--show-input ()
+  "Scroll the selected window to show the input from point onwards.
+
+Shows as much as fits while keeping point in view, also as output
+arrives.  Does nothing when the input is already in view, or the window
+shows another buffer.
+
+For example, in a window six lines tall, having sent a region:
+
+  before          after, fits     after, doesn't fit
+
+  | line 7    |   | line 8    |   | line 8    |
+  | line 8    |   | line 9    |   | line 9    |
+  | line 9    |   | > <point> |   | > <point> |
+  | > <point> |   |           |   |           |
+  |           |   | foo.el:1  |   | foo.el:1  |
+  | foo.el:1  |   |           |   |   1: a    |"
+  (when (eq (window-buffer) (current-buffer))
+    ;; Chat mode's labels take up room, so have them drawn first.
+    (when agent-shell-chat--labeled
+      (agent-shell-chat--relabel-buffer (current-buffer)))
+    (unless (and (pos-visible-in-window-p (point))
+                 (pos-visible-in-window-p (point-max)))
+      (agent-shell--jump-window-to-position (selected-window) (point)))))
 
 (provide 'agent-shell-scroll)
 

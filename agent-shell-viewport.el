@@ -40,6 +40,7 @@
 (require 'agent-shell-path)
 (require 'agent-shell-prompt)
 (require 'agent-shell-faces)
+(require 'agent-shell-scroll)
 (require 'shell-maker)
 (require 'transient)
 
@@ -230,7 +231,8 @@ Returns an alist with insertion details or nil otherwise:
       ;; A window already showing the buffer keeps its own point, which
       ;; the content wipe above moved to the start.
       (when location
-        (goto-char location))
+        (goto-char location)
+        (agent-shell--show-input))
       ;; The header renders at the selected frame's width, which changes
       ;; when the viewport is displayed in another frame.
       (unless (eq frame (selected-frame))

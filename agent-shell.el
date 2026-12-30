@@ -12132,7 +12132,8 @@ Returns an alist with insertion details or nil otherwise:
                 (shell-maker-submit)
               ;; Land above the inserted text, ready to ask about it.
               (when landing
-                (goto-char landing))))
+                (goto-char landing)
+                (agent-shell--show-input))))
           `((:buffer . ,shell-buffer)
             (:start . ,insert-start)
             (:end . ,insert-end)))
