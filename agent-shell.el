@@ -5,7 +5,7 @@
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
 ;; Version: 1.1.15
-;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.3") (acp "0.21.1"))
+;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.6") (acp "0.21.1"))
 
 (defconst agent-shell--version "1.1.15")
 
@@ -14,7 +14,7 @@
 ;; header on install; those that only resolve dependency names (straight.el,
 ;; for one) leave `agent-shell--start' as the sole check, so keep these two
 ;; in sync with it.
-(defconst agent-shell--shell-maker-minimum-version "0.98.3")
+(defconst agent-shell--shell-maker-minimum-version "0.98.6")
 
 (defconst agent-shell--acp-minimum-version "0.21.1")
 
@@ -3285,6 +3285,8 @@ See also `agent-shell-confirm-interrupt'."
   "Create `shell-maker' configuration with PROMPT and PROMPT-REGEXP."
   (make-shell-maker-config
    :name "agent"
+   ;; Alongside `agent-shell--global-file' files.
+   :files-dir-name "agent-shell"
    :prompt prompt
    :prompt-regexp prompt-regexp
    :execute-command
@@ -5018,6 +5020,23 @@ For example:
   (expand-file-name (apply #'file-name-concat "agent-shell" components)
                     shell-maker-root-path))
 
+;; TODO: Remove after 2027-06-30, with its call in `agent-shell--start'.
+(defun agent-shell--migrate-history ()
+  "Move input history to where shells now look for it.
+
+An existing history is never overwritten.  Skipped in batch mode.
+
+For example, moves \"/home/user/.emacs.d/agent/history\"
+to \"/home/user/.emacs.d/agent-shell/history\"."
+  (when-let* (((not noninteractive))
+              (old (expand-file-name "agent/history" shell-maker-root-path))
+              (new (agent-shell--global-file "history"))
+              ((file-exists-p old))
+              ((not (file-exists-p new))))
+    (with-demoted-errors "agent-shell: Could not move input history: %S"
+      (make-directory (file-name-directory new) t)
+      (rename-file old new))))
+
 (defun agent-shell--stop-reason-description (stop-reason)
   "Return a human-readable text description for STOP-REASON.
 
@@ -6175,6 +6194,7 @@ variable (see makunbound)"))
   (save-current-buffer
     (save-window-excursion
       (agent-shell--offer-saved-sessions)))
+  (agent-shell--migrate-history)
   (let* ((shell-maker-config (agent-shell--make-shell-maker-config
                               :prompt (map-elt config :shell-prompt)
                               :prompt-regexp (map-elt config :shell-prompt-regexp)))

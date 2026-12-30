@@ -6696,6 +6696,38 @@ A decorator returning nil or erroring leaves the request unchanged."
                      (list (expand-file-name
                             "/state/agent-shell/markdown-links.eld")))))))
 
+;;; Tests for agent-shell--migrate-history
+
+(ert-deftest agent-shell--migrate-history-test ()
+  "Test history moves next to other global files, never overwriting one."
+  (let* ((shell-maker-root-path (make-temp-file "root" t))
+         (old (expand-file-name "agent/history" shell-maker-root-path))
+         (new (shell-maker-history-file-path
+               (agent-shell--make-shell-maker-config)))
+         (noninteractive nil))
+    (should (equal new (agent-shell--global-file "history")))
+    ;; Nothing to move.
+    (agent-shell--migrate-history)
+    (should-not (file-exists-p new))
+    (make-directory (file-name-directory old))
+    (write-region "old" nil old nil 'silent)
+    (let ((noninteractive t))
+      (agent-shell--migrate-history))
+    (should-not (file-exists-p new))
+    (agent-shell--migrate-history)
+    (should-not (file-exists-p old))
+    (should (equal (with-temp-buffer
+                     (insert-file-contents new)
+                     (buffer-string))
+                   "old"))
+    (write-region "older" nil old nil 'silent)
+    (agent-shell--migrate-history)
+    (should (file-exists-p old))
+    (should (equal (with-temp-buffer
+                     (insert-file-contents new)
+                     (buffer-string))
+                   "old"))))
+
 ;;; Tests for agent-shell-cache-dir
 
 (ert-deftest agent-shell-cache-dir-falls-back-to-root-path-test ()
