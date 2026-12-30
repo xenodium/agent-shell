@@ -9584,6 +9584,8 @@ A handled notification skips core but still records activity."
         (map-put! state :client (acp-make-client
                                 :command "unused"
                                 :context-buffer (current-buffer)))
+        ;; Notifications only count as activity once prompted.
+        (map-put! state :request-count 1)
         (cl-letf (((symbol-function 'agent-shell--on-notification)
                    (lambda (&rest args)
                      (should (map-elt (plist-get args :acp-notification) 'adapted))
@@ -9592,8 +9594,7 @@ A handled notification skips core but still records activity."
           (dolist (handler (map-nested-elt state '(:client :notification-handlers)))
             (funcall handler '((method . "_example/status")))))
         (should (eq handler-state state))
-        ;; Core is stubbed, so only a handled notification records activity.
-        (should (eq (and (map-elt state :last-activity-time) t) handled))
+        (should (map-elt state :last-activity-time))
         (should (equal (reverse calls)
                        (if handled
                            '(adapter handler)
@@ -9628,6 +9629,8 @@ A claim skips the provider handler and core but still records activity."
         (map-put! state :client (acp-make-client
                                 :command "unused"
                                 :context-buffer (current-buffer)))
+        ;; Notifications only count as activity once prompted.
+        (map-put! state :request-count 1)
         (cl-letf (((symbol-function 'agent-shell--on-notification)
                    (lambda (&rest _args)
                      (push 'core calls))))
@@ -9635,8 +9638,7 @@ A claim skips the provider handler and core but still records activity."
           (dolist (handler (map-nested-elt state '(:client :notification-handlers)))
             (funcall handler '((method . "_example/status")))))
         (should (eq hook-state state))
-        ;; Core is stubbed, so only a claimed notification records activity.
-        (should (eq (and (map-elt state :last-activity-time) t) claimed))
+        (should (map-elt state :last-activity-time))
         (should (equal (reverse calls)
                        (if claimed
                            '(adapter hook)

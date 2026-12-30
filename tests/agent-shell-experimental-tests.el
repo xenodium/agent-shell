@@ -39,6 +39,7 @@ so rather than inheriting whichever way the default currently points."
                              (cons :client nil)
                              (cons :heartbeat nil)
                              (cons :active-requests nil)
+                             (cons :last-activity-time nil)
                              (cons :last-entry-type nil))))
             (cl-letf (((symbol-function 'shell-maker--process) (lambda () fake-process)))
               (agent-shell-experimental--on-session-push-request
@@ -66,6 +67,19 @@ anything the user has typed and not submitted."
   (should (string-prefix-p "A previous turn's output\n"
                            (agent-shell-experimental-tests--push
                             "A previous turn's output\n"))))
+
+(ert-deftest agent-shell-experimental-push-records-activity-test ()
+  "A `session/push' is activity, even in a restored shell never prompted."
+  (with-temp-buffer
+    (let ((agent-shell-show-busy-indicator nil)
+          (state (list (cons :request-count 0)
+                       (cons :active-requests nil)
+                       (cons :last-activity-time '(1 2 0 0))
+                       (cons :last-entry-type nil))))
+      (agent-shell-experimental--on-session-push-request
+       :state state
+       :acp-request '((jsonrpc . "2.0") (id . 100) (method . "session/push")))
+      (should (time-less-p '(1 2 0 0) (map-elt state :last-activity-time))))))
 
 ;; Recorded before the request goes out, so it is there however the
 ;; agent answers, including not at all.

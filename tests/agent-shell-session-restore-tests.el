@@ -57,7 +57,8 @@ Used means resumed into the shell, or prompted from it."
                            (:session-id . "loadable")
                            (:cwd . "/tmp/")
                            (:buffer-name . ,(buffer-name loadable))
-                           (:fixed-name . nil))))
+                           (:fixed-name . nil)
+                           (:last-activity-time . nil))))
           (should (equal (map-elt (agent-shell--restorable-session resumable)
                                   :session-id)
                          "resumable"))
@@ -102,7 +103,8 @@ Used means resumed into the shell, or prompted from it."
                             (:session-id . "restorable")
                             (:cwd . "/tmp/")
                             (:buffer-name . ,(buffer-name restorable))
-                            (:fixed-name . nil)))))
+                            (:fixed-name . nil)
+                            (:last-activity-time . nil)))))
           (setq shells (list unsupported))
           (agent-shell--save-sessions)
           (should-not (file-exists-p saved-sessions-file)))
@@ -224,7 +226,8 @@ Once Emacs is exiting, the sessions saved on exit are kept."
       (prin1 `(((:identifier . test)
                 (:session-id . "free")
                 (:cwd . ,cwd)
-                (:buffer-name . "Free @ proj"))
+                (:buffer-name . "Free @ proj")
+                (:last-activity-time . (1 2 0 0)))
                ((:identifier . test)
                 (:session-id . "taken")
                 (:cwd . ,cwd)
@@ -269,10 +272,12 @@ Once Emacs is exiting, the sessions saved on exit are kept."
                          `((:config ,config :session-id "free" :cwd ,cwd
                                     :buffer-name "Free @ proj"
                                     :fixed-buffer-name nil
+                                    :last-activity-time (1 2 0 0)
                                     :new-session t :no-focus t)
                            (:config ,config :session-id "taken" :cwd ,cwd
                                     :buffer-name nil
                                     :fixed-buffer-name nil
+                                    :last-activity-time nil
                                     :new-session t :no-focus t))))
           (should (equal (nreverse warnings)
                          '("unknown: no such agent config, skipping restoration"
@@ -287,6 +292,48 @@ Once Emacs is exiting, the sessions saved on exit are kept."
       (delete-directory cwd)
       (when (file-exists-p saved-sessions-file)
         (delete-file saved-sessions-file)))))
+
+(ert-deftest agent-shell--restored-last-activity-time-test ()
+  "Test a restored shell keeps its saved activity time until prompted."
+  (let ((shell (agent-shell-session-restore-tests--make-shell
+                :session-id "restored" :resume-session-id "restored"
+                :supports-session-load t))
+        (saved-time '(1 2 0 0)))
+    (unwind-protect
+        (with-current-buffer shell
+          (setq major-mode 'agent-shell-mode)
+          (map-put! agent-shell--state :last-activity-time saved-time)
+          (map-put! agent-shell--state :client (acp-make-client
+                                                :command "unused"
+                                                :context-buffer shell))
+          (cl-letf (((symbol-function 'agent-shell--on-notification) #'ignore)
+                    ((symbol-function 'agent-shell--schedule-save-sessions) #'ignore)
+                    ((symbol-function 'agent-shell--emit-event) #'ignore))
+            (agent-shell--subscribe-to-client-events :state agent-shell--state)
+            (cl-flet ((notify ()
+                        (dolist (handler (map-nested-elt agent-shell--state
+                                                         '(:client :notification-handlers)))
+                          (funcall handler '((method . "session/update"))))))
+              ;; From loading the session.
+              (notify)
+              (should (equal (agent-shell-last-activity-time) saved-time))
+              ;; Saved again unprompted, it's still the original time.
+              (should (equal (map-elt (agent-shell--restorable-session shell)
+                                      :last-activity-time)
+                             saved-time))
+              ;; Once prompted, notifications are activity too.
+              (map-put! agent-shell--state :request-count 1)
+              (notify)
+              (should (time-less-p saved-time (agent-shell-last-activity-time))))
+            ;; Starting the agent isn't activity, unlike prompting.  Either
+            ;; may fail past recording it, with no agent to talk to.
+            (map-put! agent-shell--state :client nil)
+            (map-put! agent-shell--state :last-activity-time saved-time)
+            (ignore-errors (agent-shell--handle :shell-buffer shell))
+            (should (equal (agent-shell-last-activity-time) saved-time))
+            (ignore-errors (agent-shell--handle :command "hi" :shell-buffer shell))
+            (should (time-less-p saved-time (agent-shell-last-activity-time)))))
+      (kill-buffer shell))))
 
 (ert-deftest agent-shell--restorable-session-fixed-name-test ()
   "Test a shell with a fixed name saves it as fixed."
@@ -490,7 +537,8 @@ Asks before overwriting, and errors without any session to save."
                             (:session-id . "restorable")
                             (:cwd . "/tmp/")
                             (:buffer-name . ,(buffer-name restorable))
-                            (:fixed-name . nil)))))
+                            (:fixed-name . nil)
+                            (:last-activity-time . nil)))))
           ;; Declining to overwrite keeps the file as it was.
           (setq shells (list restorable restorable))
           (agent-shell-save-sessions file)
@@ -757,6 +805,35 @@ A prefix argument skips the offer."
                                (catch 'started
                                  (agent-shell--start :config config
                                                      :cwd "/tmp/")))))))
+
+(ert-deftest agent-shell--start-last-activity-time-test ()
+  "Test `agent-shell--start' starts the shell with LAST-ACTIVITY-TIME."
+  (let ((buffer (generate-new-buffer "*agent-shell-session-restore-test*"))
+        (fake-process (start-process "fake-agent" nil "cat")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'shell-maker-start-v2)
+                   (lambda (&rest _args)
+                     (with-current-buffer buffer
+                       (setq major-mode 'agent-shell-mode))
+                     buffer))
+                  ((symbol-function 'shell-maker--process) (lambda () fake-process))
+                  ((symbol-function 'agent-shell--finish-output) #'ignore)
+                  ((symbol-function 'agent-shell--handle) #'ignore)
+                  (agent-shell-file-completion-enabled nil))
+          (should (equal (agent-shell-last-activity-time
+                          :shell-buffer
+                          (agent-shell--start
+                           :config `((:buffer-name . "Test")
+                                     (:client-maker . ,(lambda (_buffer)
+                                                         '((:command . "cat")))))
+                           :session-id "restored"
+                           :last-activity-time '(1 2 0 0)
+                           :no-focus t
+                           :new-session t))
+                         '(1 2 0 0))))
+      (when (process-live-p fake-process)
+        (delete-process fake-process))
+      (kill-buffer buffer))))
 
 (provide 'agent-shell-session-restore-tests)
 ;;; agent-shell-session-restore-tests.el ends here

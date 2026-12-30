@@ -115,6 +115,7 @@ in progress), the request is immediately rejected with an error."
     (when agent-shell-show-busy-indicator
       (agent-shell-heartbeat-start
        :heartbeat (map-elt state :heartbeat)))
+    (map-put! state :last-activity-time (current-time))
     (map-put! state :last-entry-type "session/push")))
 
 (defun agent-shell-experimental--remove-trailing-prompt ()

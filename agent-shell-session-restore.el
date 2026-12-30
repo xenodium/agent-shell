@@ -42,6 +42,7 @@
 (declare-function agent-shell--upgrade-base-buffer-name "agent-shell-buffer-name")
 (declare-function agent-shell-buffers "agent-shell")
 (declare-function agent-shell-cwd "agent-shell-project")
+(declare-function agent-shell-last-activity-time "agent-shell")
 (declare-function agent-shell-viewport--show-buffer "agent-shell-viewport")
 
 (defvar agent-shell--state)
@@ -97,7 +98,8 @@ For example, for a Claude Code shell in ~/proj/, returns
     (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
     (:cwd . \"/Users/me/proj/\")
     (:buffer-name . \"Claude Code @ proj\")
-    (:fixed-name . nil))"
+    (:fixed-name . nil)
+    (:last-activity-time . (26935 12345 0 0)))"
   (with-current-buffer shell-buffer
     (when-let* ((session-id (map-nested-elt agent-shell--state '(:session :id)))
                 ((or (map-elt agent-shell--state :supports-session-load)
@@ -113,7 +115,8 @@ For example, for a Claude Code shell in ~/proj/, returns
             (cons :buffer-name (or (when (functionp agent-shell-buffer-name-format)
                                      (map-elt agent-shell--state :base-buffer-name))
                                    (buffer-name)))
-            (cons :fixed-name (eq agent-shell-buffer-name-format 'fixed))))))
+            (cons :fixed-name (eq agent-shell-buffer-name-format 'fixed))
+            (cons :last-activity-time (agent-shell-last-activity-time))))))
 
 (cl-defun agent-shell--write-sessions (&key sessions file)
   "Write SESSIONS to FILE, replacing its contents.
@@ -129,7 +132,8 @@ holds:
     (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
     (:cwd . \"/Users/me/proj/\")
     (:buffer-name . \"Claude Code @ proj\")
-    (:fixed-name . nil)))"
+    (:fixed-name . nil)
+    (:last-activity-time . (26935 12345 0 0))))"
   (make-directory (file-name-directory (expand-file-name file)) t)
   (with-temp-file file
     (let ((print-length nil)
@@ -200,7 +204,8 @@ For example, with one Claude Code shell saved, returns
      (:session-id . \"3f2a9c1e-7b4d-4e8a-9f10-2c6d8e5b1a77\")
      (:cwd . \"/Users/me/proj/\")
      (:buffer-name . \"Claude Code @ proj\")
-     (:fixed-name . nil)))"
+     (:fixed-name . nil)
+     (:last-activity-time . (26935 12345 0 0))))"
   (when (file-readable-p file)
     (with-temp-buffer
       (insert-file-contents file)
@@ -246,7 +251,8 @@ gives a buffer list starting:
 SESSIONS is a list of `agent-shell--restorable-session' values.
 
 Each shell starts in the background, in its original directory and
-under its original buffer name (unless that name is taken).  The first
+under its original buffer name (unless that name is taken), keeping its
+last activity time (see `agent-shell-last-activity-time').  The first
 one is displayed, and all of them move to the top of the buffer list,
 in their original order.  `agent-shell-session-restore-verbosity'
 decides how much of each conversation is shown.
@@ -294,6 +300,7 @@ directory, returns 2 shells and reports:
                        ;; Only a name restored as saved can stay fixed.
                        :fixed-buffer-name (and buffer-name
                                                (map-elt session :fixed-name))
+                       :last-activity-time (map-elt session :last-activity-time)
                        :new-session t
                        :no-focus t)
                       shells))

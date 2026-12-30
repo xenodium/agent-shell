@@ -2808,6 +2808,11 @@ Example:
 Activity is either a submitted prompt or an incoming agent notification.
 The time is a Lisp timestamp, as returned by `current-time'.
 
+Until its first prompt, a shell returns the time it started or, if
+restored from a saved session, the time saved with it.  For example, a
+session last active yesterday and restored just now returns yesterday's
+time.
+
 When SHELL-BUFFER is non-nil, read that buffer instead of the current one.
 
 A stable public API for packages that integrate with `agent-shell'
@@ -3451,7 +3456,10 @@ Flow:
               (shell-maker--current-request-id))
     ;; A prompted session becomes restorable.
     (agent-shell--schedule-save-sessions)
-    (map-put! (agent-shell--state) :last-activity-time (current-time))
+    ;; Starting a restored shell keeps the time saved with its session.
+    (when (or command
+              (not (map-elt (agent-shell--state) :last-activity-time)))
+      (map-put! (agent-shell--state) :last-activity-time (current-time)))
     (cond ((not (map-elt (agent-shell--state) :client))
            ;; Needs a client
            (agent-shell--emit-event :event 'init-started)
@@ -4110,7 +4118,6 @@ Clears STATE's `:expanded-activity-group'."
 
 (cl-defun agent-shell--on-notification (&key state acp-notification)
   "Handle incoming ACP-NOTIFICATION using STATE."
-  (map-put! state :last-activity-time (current-time))
   (cond ((equal (map-elt acp-notification 'method) "session/update")
          ;; Replayed user_message_chunks aren't followed by
          ;; shell-maker's end-of-prompt marker (no real
@@ -6139,7 +6146,7 @@ own banner, passing along their shell-maker config."
                                    (message "Thank you!")))
    "✨ (or ask your employer to).\n\n"))
 
-(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name fixed-buffer-name (launch-cookie nil launch-cookie-p))
+(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name fixed-buffer-name last-activity-time (launch-cookie nil launch-cookie-p))
   "Programmatically start shell with CONFIG.
 
 See `agent-shell-make-agent-config' for config format.
@@ -6162,6 +6169,8 @@ Set NEW-SESSION to start a separate new session.
 SESSION-STRATEGY overrides `agent-shell-session-strategy' buffer-locally.
 SESSION-ID resumes an existing session by its id string.
 FORK-SESSION-ID forks an existing session by its id string.
+LAST-ACTIVITY-TIME is when a restored session was last active (see
+`agent-shell-last-activity-time').
 OUTGOING-REQUEST-DECORATOR is passed through to `acp-make-client'.
 LAUNCH-COOKIE, when given (even nil), is used as the shell's launch
 cookie instead of calling CONFIG's `:launch-cookie-maker', so a
@@ -6349,6 +6358,8 @@ variable (see makunbound)"))
         (map-put! agent-shell--state :resume-session-id session-id))
       (when fork-session-id
         (map-put! agent-shell--state :fork-session-id fork-session-id))
+      (when last-activity-time
+        (map-put! agent-shell--state :last-activity-time last-activity-time))
       ;; Snapshot the strategy also in case it was dynamically re-bound
       (setq-local agent-shell-session-strategy
                   (or session-strategy agent-shell-session-strategy))
@@ -10338,12 +10349,15 @@ the text:
                                :acp-notification acp-notification))
                              (args `((:state . ,state)
                                      (:acp-notification . ,adapted-notification))))
-                        (if (or (run-hook-with-args-until-success
-                                 'agent-shell-incoming-notification-functions args)
-                                (when-let* ((handler (map-nested-elt state '(:agent-config :notification-handler)))
-                                            ((functionp handler)))
-                                  (funcall handler args)))
-                            (map-put! state :last-activity-time (current-time))
+                        ;; Before the first prompt, notifications come from
+                        ;; starting the agent or loading a session.
+                        (when (> (map-elt state :request-count) 0)
+                          (map-put! state :last-activity-time (current-time)))
+                        (unless (or (run-hook-with-args-until-success
+                                     'agent-shell-incoming-notification-functions args)
+                                    (when-let* ((handler (map-nested-elt state '(:agent-config :notification-handler)))
+                                                ((functionp handler)))
+                                      (funcall handler args)))
                           (agent-shell--on-notification
                            :state state
                            :acp-notification adapted-notification)))))
