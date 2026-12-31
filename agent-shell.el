@@ -3882,11 +3882,12 @@ For example, ((file_path . \"a.el\")) returns \"a.el\"."
 (defun agent-shell--raw-input-command (acp-raw-input)
   "Return the command display string in ACP-RAW-INPUT, or nil.
 For example, ((command_line . \"ls -la\")) returns \"ls -la\"."
-  ;; Antigravity sends `command_line' rather than `command'.
+  ;; Antigravity sends `command_line' or `CommandLine' rather than `command'.
   ;; See https://github.com/xenodium/agent-shell/issues/903
   (agent-shell--tool-call-command-to-string
    (or (map-elt acp-raw-input 'command)
-       (map-elt acp-raw-input 'command_line))))
+       (map-elt acp-raw-input 'command_line)
+       (map-elt acp-raw-input 'CommandLine))))
 
 (defun agent-shell--tool-call-file-paths (tool-call)
   "Return file paths reported by TOOL-CALL, or nil if unavailable.

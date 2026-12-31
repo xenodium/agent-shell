@@ -7578,6 +7578,19 @@ The `session/request_permission' title is often the URL itself."
               (:raw-input . ((command . "ls -la")))
               (:kind . "execute"))))))
 
+(ert-deftest agent-shell--permission-title-execute-command-line-fenced-test ()
+  "Test `agent-shell--permission-title' fences Antigravity's `CommandLine'.
+Unfenced, the \"# \" comment would render as a markdown header."
+  (should (equal
+           "```console\n# List files\nls *.el\n```"
+           (agent-shell--permission-title
+            :tool-call
+            '((:title . "# List files\nls *.el")
+              (:raw-input . ((CommandLine . "# List files\nls *.el")
+                             (WaitMsBeforeAsync . 5000)
+                             (toolSummary . "List files")))
+              (:kind . "execute"))))))
+
 (ert-deftest agent-shell--permission-title-content-folded-test ()
   "Append ACP `content' text after the title.
 Based on Jane Street AIDE permission requests from
