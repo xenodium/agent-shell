@@ -5,7 +5,7 @@
 ;; Author: Alvaro Ramirez https://xenodium.com
 ;; URL: https://github.com/xenodium/agent-shell
 ;; Version: 1.1.20
-;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.9") (acp "0.21.1"))
+;; Package-Requires: ((emacs "29.1") (shell-maker "0.98.9") (acp "0.22.1"))
 
 (defconst agent-shell--version "1.1.20")
 
@@ -16,7 +16,7 @@
 ;; in sync with it.
 (defconst agent-shell--shell-maker-minimum-version "0.98.9")
 
-(defconst agent-shell--acp-minimum-version "0.21.1")
+(defconst agent-shell--acp-minimum-version "0.22.1")
 
 ;; This package is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -84,6 +84,7 @@
 (require 'agent-shell-dnd)
 (require 'agent-shell-elicitation)
 (require 'agent-shell-experimental)
+(require 'agent-shell-fork)
 (require 'agent-shell-droid)
 (require 'agent-shell-github)
 (require 'agent-shell-google)
@@ -1685,6 +1686,8 @@ through to `acp-make-client')."
         (cons :status nil)
         (cons :base-buffer-name nil)
         (cons :fork-session-id nil)
+        (cons :fork-cursor-id nil)
+        (cons :session-cursors nil)
         (cons :pending-restore nil)
         (cons :prompt-capabilities nil)
         (cons :event-subscriptions nil)
@@ -2223,6 +2226,11 @@ Creates a new shell that forks the current session's conversation,
 leaving the original shell intact.  The new shell shares conversation
 history with the original but diverges from this point forward.
 
+With point at an earlier interaction, offer to fork there instead,
+leaving out the interactions after it.  Needs an agent announcing
+session cursors.  Files aren't forked, so they keep any changes made by
+the interactions left out.
+
 Works from both shell and viewport buffers."
   (declare (modes agent-shell-mode
                   agent-shell-viewport-view-mode
@@ -2247,6 +2255,8 @@ Works from both shell and viewport buffers."
                              :launch-cookie (agent-shell-launch-cookie shell-buffer)
                              :session-strategy 'new
                              :fork-session-id session-id
+                             :fork-cursor-id (with-current-buffer shell-buffer
+                                               (agent-shell-fork--confirm-cursor-id))
                              :new-session t
                              :no-focus t)))
       (if (or from-viewport agent-shell-prefer-viewport-interaction)
@@ -4119,7 +4129,14 @@ Clears STATE's `:expanded-activity-group'."
 
 (cl-defun agent-shell--on-notification (&key state acp-notification)
   "Handle incoming ACP-NOTIFICATION using STATE."
-  (cond ((equal (map-elt acp-notification 'method) "session/update")
+  (cond ((and (equal (map-elt acp-notification 'method) "session/update")
+              (equal (map-nested-elt acp-notification '(params update sessionUpdate)) "cursor_update"))
+         ;; Saved as it arrives, even during `session/load', so turns the
+         ;; restore leaves out don't take their neighbours' cursors along.
+         (agent-shell-fork--save-cursor
+          :state state
+          :acp-update (map-nested-elt acp-notification '(params update))))
+        ((equal (map-elt acp-notification 'method) "session/update")
          ;; Replayed user_message_chunks aren't followed by
          ;; shell-maker's end-of-prompt marker (no real
          ;; `comint-send-input').  Insert it on the first
@@ -6147,7 +6164,7 @@ own banner, passing along their shell-maker config."
                                    (message "Thank you!")))
    "✨ (or ask your employer to).\n\n"))
 
-(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id outgoing-request-decorator cwd buffer-name fixed-buffer-name last-activity-time (launch-cookie nil launch-cookie-p))
+(cl-defun agent-shell--start (&key config no-focus new-session session-strategy session-id fork-session-id fork-cursor-id outgoing-request-decorator cwd buffer-name fixed-buffer-name last-activity-time (launch-cookie nil launch-cookie-p))
   "Programmatically start shell with CONFIG.
 
 See `agent-shell-make-agent-config' for config format.
@@ -6170,6 +6187,7 @@ Set NEW-SESSION to start a separate new session.
 SESSION-STRATEGY overrides `agent-shell-session-strategy' buffer-locally.
 SESSION-ID resumes an existing session by its id string.
 FORK-SESSION-ID forks an existing session by its id string.
+FORK-CURSOR-ID ends that fork at the session cursor with this id.
 LAST-ACTIVITY-TIME is when a restored session was last active (see
 `agent-shell-last-activity-time').
 OUTGOING-REQUEST-DECORATOR is passed through to `acp-make-client'.
@@ -6359,6 +6377,8 @@ variable (see makunbound)"))
         (map-put! agent-shell--state :resume-session-id session-id))
       (when fork-session-id
         (map-put! agent-shell--state :fork-session-id fork-session-id))
+      (when fork-cursor-id
+        (map-put! agent-shell--state :fork-cursor-id fork-cursor-id))
       (when last-activity-time
         (map-put! agent-shell--state :last-activity-time last-activity-time))
       ;; Snapshot the strategy also in case it was dynamically re-bound
@@ -8593,7 +8613,8 @@ Must provide ON-INITIATED (lambda ())."
                             (version . ,agent-shell--version))
              :read-text-file-capability agent-shell-text-file-capabilities
              :write-text-file-capability agent-shell-text-file-capabilities
-             :elicitation-form-capability t)
+             :elicitation-form-capability t
+             :session-cursors-capability t)
    :on-success (lambda (acp-response)
                  (with-current-buffer shell-buffer
                    (let ((acp-session-capabilities (or (map-elt acp-response 'sessionCapabilities)
@@ -9106,6 +9127,7 @@ Must provide ON-SESSION-INIT (lambda ())."
       (if (map-elt (agent-shell--state) :supports-session-fork)
           (agent-shell--initiate-session-fork-by-id
            :session-id fork-session-id
+           :cursor-id (map-elt (agent-shell--state) :fork-cursor-id)
            :shell-buffer shell-buffer
            :on-session-init on-session-init)
         ;; Forking not supported. Start a new session.
@@ -9941,8 +9963,10 @@ the shell (see `agent-shell--fail-shell')."
                        :session-id session-id
                        :reason (map-elt acp-error 'message))))))))
 
-(cl-defun agent-shell--initiate-session-fork-by-id (&key session-id shell-buffer on-session-init)
-  "Fork session SESSION-ID with SHELL-BUFFER and ON-SESSION-INIT."
+(cl-defun agent-shell--initiate-session-fork-by-id (&key session-id cursor-id shell-buffer on-session-init)
+  "Fork session SESSION-ID with SHELL-BUFFER and ON-SESSION-INIT.
+
+With CURSOR-ID, the fork ends at that session cursor."
   (agent-shell--update-bootstrapping-fragment
    :state (agent-shell--state)
    :block-id "starting"
@@ -9953,6 +9977,7 @@ the shell (see `agent-shell--fail-shell')."
    :client (map-elt (agent-shell--state) :client)
    :request (acp-make-session-fork-request
              :session-id session-id
+             :cursor-id cursor-id
              :cwd (agent-shell--resolve-path (agent-shell-cwd))
              :mcp-servers (agent-shell--mcp-servers)
              :meta (map-nested-elt (agent-shell--state) '(:agent-config :session-meta))
@@ -9968,7 +9993,8 @@ the shell (see `agent-shell--fail-shell')."
                    (agent-shell--set-session-from-response
                     :acp-response acp-fork-response
                     :acp-session-id new-session-id)
-                   (agent-shell--fork-transcript session-id)
+                   (agent-shell--fork-transcript :session-id session-id
+                                                 :cursor-id cursor-id)
                    (agent-shell--update-bootstrapping-fragment
                     :state (agent-shell--state)
                     :block-id "forked_session"
@@ -13546,7 +13572,7 @@ when that file's frontmatter has the session's id."
                          (file-name-directory agent-shell--transcript-file))))
     (setq-local agent-shell--transcript-file existing)))
 
-(defun agent-shell--fork-transcript (session-id)
+(cl-defun agent-shell--fork-transcript (&key session-id cursor-id)
   "Start the shell's transcript as a copy of forked SESSION-ID's, if any.
 
 Called once a session is forked, so its transcript carries the
@@ -13554,6 +13580,10 @@ conversation so far and the fork's turns append after it.  The copy's
 frontmatter is the fork's own, plus a `forked_from' field naming
 SESSION-ID.  Leaves the transcript alone when it already exists,
 transcripts are disabled, or SESSION-ID has no transcript.
+
+With CURSOR-ID, the fork ended there rather than at the end of
+SESSION-ID.  Transcripts don't record cursors, so leave the conversation
+out rather than include interactions the fork doesn't have.
 
 For example, forking session \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"
 into a shell whose transcript would be
@@ -13584,8 +13614,10 @@ followed by the body of SESSION-ID's transcript."
           (insert-file-contents source)
           (search-forward "\n---\n")
           (skip-chars-forward "\n")
-          (delete-region (point-min) (point))
+          (delete-region (point-min) (if cursor-id (point-max) (point)))
           (insert frontmatter)
+          (when cursor-id
+            (insert "# Agent Shell Transcript\n\n"))
           (write-region nil nil file nil 'no-message))
         (message "Created %s" (agent-shell--shorten-paths file t))))))
 
