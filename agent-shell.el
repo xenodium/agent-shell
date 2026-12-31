@@ -216,7 +216,8 @@ Individual members still follow `agent-shell-tool-use-expand-by-default'."
 
 Both t and `latest' start expanded; `latest' collapses the group again
 once the agent moves on (see `agent-shell--sync-activity-group-fold')."
-  (and agent-shell-activity-group-expand-by-default t))
+  (and agent-shell-activity-group-expand-by-default
+       (not (eq agent-shell-activity-group-expand-by-default 'preview))))
 
 (defvar agent-shell-mode-hook nil
   "Hook run after an `agent-shell-mode' buffer is fully initialized.
@@ -4070,6 +4071,56 @@ Built-in options:
 This is a plain variable rather than a `defcustom' while the header
 style settles; promote it once the rendering choice is worth exposing.")
 
+(defun agent-shell--update-activity-group-preview (state group-id &optional clear target-buffer)
+  "Update GROUP-ID's folded preview in STATE, or remove it when CLEAR.
+When TARGET-BUFFER is given, update only that buffer."
+  (when-let* ((shell (map-elt state :buffer))
+              ((buffer-live-p shell)))
+    (let* ((qualified-id (format "%s-%s" (map-elt state :request-count) group-id))
+           (command (unless clear
+                      (map-some (lambda (_id call)
+                                  (when (and (equal (map-elt call :group-id) group-id)
+                                             (equal (map-elt call :kind) "execute")
+                                             (equal (map-elt call :status) "in_progress"))
+                                    (agent-shell--first-line
+                                     (agent-shell--shorten-paths
+                                      (or (map-elt call :command) (map-elt call :title))))))
+                                (map-elt state :tool-calls))))
+           (suffix (when command
+                     (concat " · " (truncate-string-to-width
+                                    (replace-regexp-in-string "[[:cntrl:]]" " " command)
+                                    60 nil nil "…")))))
+      (dolist (buffer (if target-buffer
+                          (list target-buffer)
+                        (delq nil (list shell (agent-shell-viewport--buffer
+                                              :shell-buffer shell :existing-only t)))))
+        (with-current-buffer buffer
+          (when-let* ((header (agent-shell-ui--group-header-range qualified-id)))
+            (save-excursion
+              ;; Group blocks end at the header label.
+              (goto-char (map-elt header :end))
+              (let ((preview (agent-shell--fit-to-window-line
+                              :text suffix :buffer buffer :reserved (1+ (current-column)))))
+                (agent-shell-ui--set-group-preview
+                 (map-elt header :start) (point)
+                 (when (> (length preview) 3)
+                   (propertize preview 'face 'default)))))))))))
+
+(defun agent-shell--update-activity-group-previews (state &optional clear target-buffer)
+  "Restore previews in a newly initialized TARGET-BUFFER for STATE.
+If CLEAR is non-nil, remove previews from all tool groups instead."
+  (when-let* ((shell (map-elt state :buffer))
+              ((buffer-live-p shell))
+              ((eq (buffer-local-value 'agent-shell-activity-group-expand-by-default shell)
+                   'preview)))
+    (dolist (group-id (seq-uniq
+                       (seq-keep (lambda (entry)
+                                   (let ((call (cdr entry)))
+                                     (when (or clear (equal (map-elt call :status) "in_progress"))
+                                       (map-elt call :group-id))))
+                                 (map-elt state :tool-calls))))
+      (agent-shell--update-activity-group-preview state group-id clear target-buffer))))
+
 (defun agent-shell--refresh-activity-group-header (state group-id)
   "Relabel GROUP-ID's header in STATE from its tool calls and thoughts.
 Delegates to `agent-shell-activity-group-header-label-function'.
@@ -4081,7 +4132,9 @@ No-op while that function has nothing to summarize (an empty group)."
      :state state
      :block-id group-id
      :label-left label
-     :above-last-prompt (not (agent-shell--active-requests-p state)))))
+     :above-last-prompt (not (agent-shell--active-requests-p state)))
+    (when (eq agent-shell-activity-group-expand-by-default 'preview)
+      (agent-shell--update-activity-group-preview state group-id))))
 
 (cl-defun agent-shell--sync-activity-group-fold (&key state group-id namespace-id)
   "Leave GROUP-ID the only expanded activity group in STATE.
@@ -10865,6 +10918,8 @@ reads the buffer's prompt capabilities."
                    (agent-shell--separate-transcript-after-agent-message
                     :last-entry-type (map-elt (agent-shell--state) :last-entry-type)
                     :file-path agent-shell--transcript-file)
+                   (when (equal (map-elt acp-response 'stopReason) "cancelled")
+                     (agent-shell--update-activity-group-previews (agent-shell--state) t))
                    ;; Tool call details are no longer needed after
                    ;; a session prompt request is finished, unless
                    ;; their updates are still arriving out of turn.
@@ -10941,6 +10996,7 @@ Continue?" (agent-shell--prompt-queue-summary)))
                    (agent-shell--separate-transcript-after-agent-message
                     :last-entry-type (map-elt agent-shell--state :last-entry-type)
                     :file-path agent-shell--transcript-file)
+                   (agent-shell--update-activity-group-previews (agent-shell--state) t)
                    ;; The turn is over, so tidy up its tool calls and
                    ;; forms just as a successful turn does.
                    (map-put! agent-shell--state :tool-calls
