@@ -150,19 +150,26 @@ cancelled before the agent replied.  For example:
                        :id))
             qualified-ids))
 
-(defun agent-shell-fork--qualified-ids ()
-  "Return the qualified ids of the blocks in the accessible buffer.
+(defun agent-shell-fork--qualified-ids (text)
+  "Return the qualified ids of the blocks in propertized TEXT.
 
-The last block comes first, and ids may repeat.  For example:
+The last block comes first, and ids may repeat.  For example, this TEXT:
+
+  #(\"Run testsDone\"
+    0 9 (agent-shell-ui-state ((:qualified-id . \"1-toolu_01\")))
+    9 13 (agent-shell-ui-state
+          ((:qualified-id . \"1-m1-agent_message_chunk\"))))
+
+returns:
 
   (\"1-m1-agent_message_chunk\" \"1-toolu_01\")"
-  (let ((position (point-min))
+  (let ((position 0)
         (qualified-ids nil))
     (while position
-      (when-let* ((qualified-id (map-elt (get-text-property position 'agent-shell-ui-state)
+      (when-let* ((qualified-id (map-elt (get-text-property position 'agent-shell-ui-state text)
                                          :qualified-id)))
         (push qualified-id qualified-ids))
-      (setq position (next-single-property-change position 'agent-shell-ui-state)))
+      (setq position (next-single-property-change position 'agent-shell-ui-state text)))
     qualified-ids))
 
 (defun agent-shell-fork--earlier-interaction-at-point ()
@@ -185,7 +192,7 @@ if the agent announced no cursor for it.  For example:
                 (cons :cursor-id
                       (agent-shell-fork--cursor-id
                        :cursors (map-elt agent-shell--state :session-cursors)
-                       :qualified-ids (agent-shell-fork--qualified-ids)))))))))
+                       :qualified-ids (agent-shell-fork--qualified-ids (buffer-string))))))))))
 
 (defun agent-shell-fork--prompt-summary (prompt)
   "Return PROMPT's first line, capped at 50 columns.
@@ -209,6 +216,65 @@ cursors always fork the whole session."
                                (map-elt interaction :prompt))))
       (user-error "Fork cancelled"))
     (map-elt interaction :cursor-id)))
+
+(defun agent-shell-fork--make-colon-aligner (labels)
+  "Return an `affixation-function' aligning the first colon of LABELS.
+
+Padding is only displayed, so it doesn't affect matching.  For example,
+completions (\"-1: yes\" \"-10: no\") become:
+
+  ((\"-1: yes\" \" \" \"\")
+   (\"-10: no\" \"\" \"\"))"
+  (let ((width (seq-max (seq-map (lambda (label)
+                                   (string-search ":" label))
+                                 labels))))
+    (lambda (completions)
+      (seq-map (lambda (completion)
+                 (list completion
+                       (make-string (- width (string-search ":" completion)) ?\s)
+                       ""))
+               completions))))
+
+(defun agent-shell-fork--read-cursor-id ()
+  "Read an earlier interaction to fork at and return its cursor id.
+
+Candidates are numbered by how far back they are from the latest
+interaction.  Those the agent can't fork at are left out.  For example:
+
+   -1: yes
+   -3: Add a test
+  -10: Fix the build"
+  (let ((candidates (seq-filter
+                     #'cdr
+                     (seq-map-indexed
+                      (pcase-lambda (`(,prompt . ,response) index)
+                        (cons (format "-%d: %s"
+                                      (1+ index)
+                                      (agent-shell-fork--prompt-summary
+                                       (substring-no-properties prompt)))
+                              (agent-shell-fork--cursor-id
+                               :cursors (map-elt agent-shell--state :session-cursors)
+                               :qualified-ids (agent-shell-fork--qualified-ids
+                                               (or response "")))))
+                      ;; Restored interactions may lack a prompt.
+                      (seq-filter #'car
+                                  (seq-rest (seq-reverse (shell-maker-history))))))))
+    (unless candidates
+      (user-error "No earlier interaction to fork at"))
+    (map-elt candidates
+             (completing-read
+              "Fork at: "
+              ;; Keep newest first, as completion UIs may re-sort
+              ;; otherwise.
+              (lambda (string pred action)
+                (if (eq action 'metadata)
+                    `(metadata (display-sort-function . identity)
+                               (cycle-sort-function . identity)
+                               (affixation-function
+                                . ,(agent-shell-fork--make-colon-aligner
+                                    (map-keys candidates))))
+                  (complete-with-action action candidates string pred)))
+              nil t nil nil (car (seq-first candidates))))))
 
 (provide 'agent-shell-fork)
 

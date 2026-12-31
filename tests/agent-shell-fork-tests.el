@@ -170,18 +170,67 @@ They follow whatever came before that message, not the reply after it."
           (should-not (agent-shell-fork--confirm-cursor-id)))
         (should-not question)))))
 
+(ert-deftest agent-shell-fork--read-cursor-id-test ()
+  "Test picking an earlier interaction to fork at."
+  (let* ((reply (lambda (id)
+                  (concat "Sure. "
+                          (propertize "reply" 'agent-shell-ui-state
+                                      (list (cons :qualified-id
+                                                  (format "1-%s-agent_message_chunk" id)))))))
+         (history (list (cons "Add a test\nfor forking" (funcall reply "m1"))
+                        (cons "yes" (funcall reply "m2"))
+                        (cons "no cursor" nil)
+                        (cons "yes" (funcall reply "m4"))
+                        (cons "latest" (funcall reply "m5"))))
+         (agent-shell--state
+          (list (cons :session-cursors
+                      (seq-map (lambda (id)
+                                 (list (cons :id (concat "after:" id))
+                                       (cons :follows (concat id "-agent_message_chunk"))))
+                               '("m1" "m2" "m4" "m5")))))
+         (offered nil)
+         (selection "-3: yes"))
+    (cl-letf (((symbol-function 'shell-maker-history)
+               (lambda () history))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt collection &rest args)
+                 (setq offered (all-completions "" collection))
+                 (or selection (seq-elt args 4)))))
+      (should (equal (agent-shell-fork--read-cursor-id) "after:m2"))
+      (should (equal offered '("-1: yes" "-3: yes" "-4: Add a test")))
+      ;; Newest by default.
+      (setq selection nil)
+      (should (equal (agent-shell-fork--read-cursor-id) "after:m4"))
+      ;; Only the latest, or nothing at all.
+      (setq history (last history))
+      (should-error (agent-shell-fork--read-cursor-id) :type 'user-error)
+      (setq history nil)
+      (should-error (agent-shell-fork--read-cursor-id) :type 'user-error))))
+
+(ert-deftest agent-shell-fork--make-colon-aligner-test ()
+  "Test colons align through display-only padding."
+  (should (equal (funcall (agent-shell-fork--make-colon-aligner
+                           '("-1: yes" "-10: fix: build"))
+                          '("-1: yes" "-10: fix: build"))
+                 '(("-1: yes" " " "")
+                   ("-10: fix: build" "" "")))))
+
 (ert-deftest agent-shell-fork-request-test ()
-  "Test the confirmed cursor reaches the new shell's `session/fork' request.
+  "Test the chosen cursor reaches the new shell's `session/fork' request.
 
 Without one, the whole session is forked."
-  (dolist (cursor-id '("after:e1" nil))
+  (dolist (case '(((:pick . nil) (:cursor-id . "confirmed"))
+                  ((:pick . nil) (:cursor-id . nil))
+                  ((:pick . t) (:cursor-id . "picked"))))
     (let ((source (generate-new-buffer " *agent-shell-fork-source*"))
           (fork (generate-new-buffer " *agent-shell-fork*"))
           (fake-process (start-process "fake-agent" nil "cat"))
           (request nil))
       (unwind-protect
           (cl-letf (((symbol-function 'agent-shell-fork--confirm-cursor-id)
-                     (lambda () cursor-id))
+                     (lambda () (map-elt case :cursor-id)))
+                    ((symbol-function 'agent-shell-fork--read-cursor-id)
+                     (lambda () "picked"))
                     ((symbol-function 'shell-maker-start-v2)
                      (lambda (&rest _)
                        (with-current-buffer fork
@@ -208,7 +257,7 @@ Without one, the whole session is forked."
                                                        (list (cons :command "cat")))))))
               (map-put! agent-shell--state :supports-session-fork t)
               (map-put! (map-elt agent-shell--state :session) :id "session")
-              (agent-shell-fork))
+              (agent-shell-fork (map-elt case :pick)))
             (with-current-buffer fork
               (map-put! agent-shell--state :supports-session-fork t)
               (agent-shell--initiate-session :shell-buffer fork
@@ -216,7 +265,7 @@ Without one, the whole session is forked."
             (should (equal (map-elt request :method) "session/fork"))
             (should (equal (map-nested-elt request '(:params sessionId)) "session"))
             (should (equal (map-nested-elt request '(:params cursorId))
-                           cursor-id)))
+                           (map-elt case :cursor-id))))
         (when (process-live-p fake-process)
           (delete-process fake-process))
         (kill-buffer source)

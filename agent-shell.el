@@ -2219,7 +2219,7 @@ Works from both shell and viewport buffers."
     (agent-shell-restart :session-id session-id)))
 
 ;;;###autoload
-(defun agent-shell-fork ()
+(defun agent-shell-fork (&optional pick)
   "Fork the current session into a new shell.
 
 Creates a new shell that forks the current session's conversation,
@@ -2231,11 +2231,14 @@ leaving out the interactions after it.  Needs an agent announcing
 session cursors.  Files aren't forked, so they keep any changes made by
 the interactions left out.
 
+With prefix argument PICK, choose which earlier interaction to fork at,
+wherever point is.
+
 Works from both shell and viewport buffers."
   (declare (modes agent-shell-mode
                   agent-shell-viewport-view-mode
                   agent-shell-viewport-edit-mode))
-  (interactive)
+  (interactive "P")
   (let* ((from-viewport (or (derived-mode-p 'agent-shell-viewport-view-mode)
                             (derived-mode-p 'agent-shell-viewport-edit-mode)))
          (shell-buffer (or (agent-shell--current-shell)
@@ -2256,7 +2259,9 @@ Works from both shell and viewport buffers."
                              :session-strategy 'new
                              :fork-session-id session-id
                              :fork-cursor-id (with-current-buffer shell-buffer
-                                               (agent-shell-fork--confirm-cursor-id))
+                                               (if pick
+                                                   (agent-shell-fork--read-cursor-id)
+                                                 (agent-shell-fork--confirm-cursor-id)))
                              :new-session t
                              :no-focus t)))
       (if (or from-viewport agent-shell-prefer-viewport-interaction)
