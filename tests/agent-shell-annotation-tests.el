@@ -933,6 +933,121 @@ Rename")))))
     (should-not agent-shell-annotation--items)
     (should-not agent-shell-annotation-mode)))
 
+(ert-deftest agent-shell-annotation-submit-all-test ()
+  "Test submitting depends on what the shell is doing and any draft."
+  (dolist (case '(;; Idle.
+                  ((:sent . submitted))
+                  ((:viewport . t)
+                   (:sent . submitted))
+                  ((:busy . t)
+                   (:sent . queued))
+                  ;; Drafts are kept when queueing.
+                  ((:busy . t)
+                   (:draft . "draft")
+                   (:sent . queued))
+                  ((:draft . "draft")
+                   (:sent . inserted-to-shell))
+                  ((:viewport . t)
+                   (:draft . "draft")
+                   (:sent . inserted-to-shell))
+                  ((:viewport . t)
+                   (:viewport-draft . "draft")
+                   (:sent . inserted-to-viewport))
+                  ;; Not where the prompt goes.
+                  ((:viewport-draft . "draft")
+                   (:sent . submitted))))
+    (agent-shell-annotation-tests--with-file "one\n"
+      (agent-shell-annotation-tests--annotate "one" "Comment")
+      (let ((agent-shell-prefer-viewport-interaction (map-elt case :viewport))
+            (agent-shell-busy-submit-default-function #'agent-shell-busy-submit-queue)
+            (sent nil)
+            (messaged nil))
+        (agent-shell-annotation-tests--with-busy-shell
+          (cl-flet ((record (how text)
+                      (push (list how (substring-no-properties text)) sent)
+                      (agent-shell-annotation--clear-from-context-text text)))
+            (cl-letf (((symbol-function 'agent-shell-cwd) (lambda () directory))
+                      ((symbol-function 'shell-maker-busy) (lambda () (map-elt case :busy)))
+                      ((symbol-function 'agent-shell--prompt-input)
+                       (lambda () (map-elt case :draft)))
+                      ((symbol-function 'agent-shell-viewport--draft)
+                       (lambda (&rest _) (map-elt case :viewport-draft)))
+                      ((symbol-function 'y-or-n-p)
+                       (lambda (_prompt) (ert-fail "Should not ask")))
+                      ((symbol-function 'agent-shell--prompt-queue-enqueue)
+                       (lambda (&rest args)
+                         (record 'queued (plist-get args :prompt))))
+                      ((symbol-function 'agent-shell-insert)
+                       (lambda (&rest args)
+                         (record (cond ((plist-get args :submit) 'submitted)
+                                       (agent-shell-prefer-viewport-interaction
+                                        'inserted-to-viewport)
+                                       (t 'inserted-to-shell))
+                                 (plist-get args :text))))
+                      ((symbol-function 'message)
+                       (lambda (&rest args) (setq messaged (apply #'format args)))))
+              (agent-shell-annotation-submit-all))))
+        (should (equal sent (list (list (map-elt case :sent)
+                                        "foo.txt:1\n\n> one\n\nComment"))))
+        (should (equal messaged
+                       (when (memq (map-elt case :sent) '(inserted-to-shell inserted-to-viewport))
+                         "Not submitted.  Added 1 comment to your unsent prompt")))
+        (should-not agent-shell-annotation--items)))))
+
+(ert-deftest agent-shell-annotation-viewport-submit-test ()
+  "Test submitting from the viewport, which shows the prompt sent."
+  (let ((shell-buffer (generate-new-buffer "*annotations shell*"))
+        (submitted nil))
+    (cl-letf (((symbol-function 'agent-shell-viewport--shell-buffer)
+               (lambda (&rest _) shell-buffer))
+              ((symbol-function 'agent-shell-viewport--busy-p) #'ignore)
+              ((symbol-function 'agent-shell-viewport--position) #'ignore)
+              ((symbol-function 'agent-shell-viewport--update-header) #'ignore)
+              ((symbol-function 'agent-shell-viewport--clean-up) #'ignore)
+              ((symbol-function 'agent-shell--insert-to-shell-buffer)
+               (lambda (&rest args) (setq submitted args))))
+      (unwind-protect
+          (save-window-excursion
+            (should-not (agent-shell-viewport--draft :shell-buffer shell-buffer))
+            (agent-shell-viewport--show-buffer
+             :append "foo" :submit t :shell-buffer shell-buffer)
+            (should (equal (plist-get submitted :text) "foo"))
+            (should (plist-get submitted :submit))
+            (with-current-buffer (agent-shell-viewport--buffer :shell-buffer shell-buffer)
+              (should (derived-mode-p 'agent-shell-viewport-view-mode))
+              (should (string-search "foo" (buffer-string)))
+              ;; Sent, so no longer a draft.
+              (should-not (agent-shell-viewport--draft :shell-buffer shell-buffer))
+              (setq agent-shell-viewport--compose-snapshot
+                    '((:content . "set aside\n") (:location . 1)))
+              (should (equal (agent-shell-viewport--draft :shell-buffer shell-buffer)
+                             "set aside"))
+              (agent-shell-viewport-edit-mode)
+              (insert "typed")
+              (should (equal (agent-shell-viewport--draft :shell-buffer shell-buffer)
+                             "typed"))))
+        (when-let* ((viewport-buffer (agent-shell-viewport--buffer
+                                      :shell-buffer shell-buffer :existing-only t)))
+          (kill-buffer viewport-buffer))
+        (kill-buffer shell-buffer)))))
+
+(ert-deftest agent-shell-annotation-submit-all-stale-test ()
+  "Test submitting stale comments asks first, keeping them if declined."
+  (agent-shell-annotation-tests--with-file "one\n"
+    (should-error (agent-shell-annotation-submit-all) :type 'user-error)
+    (agent-shell-annotation-tests--annotate "one" "Comment")
+    (insert "!")
+    (let ((asked nil))
+      (agent-shell-annotation-tests--with-busy-shell
+        (cl-letf (((symbol-function 'agent-shell-cwd) (lambda () directory))
+                  ((symbol-function 'agent-shell-insert)
+                   (lambda (&rest _) (ert-fail "Should not submit")))
+                  ((symbol-function 'y-or-n-p)
+                   (lambda (prompt) (push prompt asked) nil)))
+          (agent-shell-annotation-submit-all)))
+      (should (equal asked '("Submit 1 comment (1 stale)? "))))
+    (should agent-shell-annotation--items)))
+
 (provide 'agent-shell-annotation-tests)
 
 ;;; agent-shell-annotation-tests.el ends here

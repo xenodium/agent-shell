@@ -47,8 +47,18 @@
 ;; agent-shell
 (declare-function agent-shell--block-quote "agent-shell")
 (declare-function agent-shell--make-file-link "agent-shell")
+(declare-function agent-shell-cwd "agent-shell")
+(declare-function agent-shell-insert "agent-shell")
 ;; Buffers can be annotated before loading agent-shell.
 (autoload 'agent-shell--first-line "agent-shell")
+(autoload 'agent-shell--shell-buffer "agent-shell")
+
+;; agent-shell-viewport
+(defvar agent-shell-prefer-viewport-interaction)
+(declare-function agent-shell-viewport--draft "agent-shell-viewport")
+
+;; shell-maker
+(declare-function shell-maker-busy "shell-maker")
 
 ;; diff-mode
 (defvar diff-hunk-header-re-unified)
@@ -284,6 +294,49 @@ For example:
   (goto-char (or (seq-find (lambda (start) (< start (line-beginning-position)))
                            (reverse (agent-shell-annotation--buffer-starts)))
                  (user-error "No previous annotation"))))
+
+(defun agent-shell-annotation-submit-all ()
+  "Submit all annotations in the current buffer to the project's shell.
+
+Asks first if any are stale, for example:
+
+  Submit 3 comments (1 stale)? (y or n)
+
+Switches to the shell, or its viewport, to follow progress.  While the
+agent is working, stays in the buffer and submits as set by
+`agent-shell-busy-submit-default-function' instead.
+
+If there is already an unsent prompt, comments are added to it, leaving
+it to you to submit."
+  (interactive)
+  (unless agent-shell-annotation--items
+    (user-error "No annotations in this buffer"))
+  (let* ((shell-buffer (agent-shell--shell-buffer))
+         (text (agent-shell-annotation--make-buffer-context-text
+                :agent-cwd (with-current-buffer shell-buffer
+                             (agent-shell-cwd))))
+         (label (agent-shell-annotation--buffer-count-label-text)))
+    (when (or (not (seq-some #'agent-shell-annotation--stale-p
+                             agent-shell-annotation--items))
+              (y-or-n-p (format "Submit %s? " label)))
+      (cond
+       ((with-current-buffer shell-buffer
+          (shell-maker-busy))
+        (with-current-buffer shell-buffer
+          (agent-shell--busy-submit :prompt text))
+        (agent-shell-annotation--clear-from-context-text text))
+       ((with-current-buffer shell-buffer
+          (agent-shell--prompt-input))
+        ;; The draft is in the shell, even when preferring the viewport.
+        (let ((agent-shell-prefer-viewport-interaction nil))
+          (agent-shell-insert :text text :shell-buffer shell-buffer))
+        (message "Not submitted.  Added %s to your unsent prompt" label))
+       ((and agent-shell-prefer-viewport-interaction
+             (agent-shell-viewport--draft :shell-buffer shell-buffer))
+        (agent-shell-insert :text text :shell-buffer shell-buffer)
+        (message "Not submitted.  Added %s to your unsent prompt" label))
+       (t
+        (agent-shell-insert :text text :shell-buffer shell-buffer :submit t))))))
 
 (defun agent-shell-annotation--remove-items (items)
   "Remove ITEMS from the current buffer's annotations."

@@ -1093,7 +1093,7 @@ Drag a file from your file manager (or =dired=) onto a shell or viewport buffer 
 
 Comment on the current line (or region) of a buffer with =M-x agent-shell-annotate=. This works on files, diffs (Magit's included), and most other buffers. Comments are shown below the lines they are about. Invoke it again on an annotated line to edit the comment.
 
-When ready, invoke =M-x agent-shell= from the annotated buffer. It offers to send your comments, along with the lines they are about, to the shell's prompt for you to review before submitting.
+When ready, invoke =M-x agent-shell= from the annotated buffer. It offers to send your comments, along with the lines they are about, to the shell's prompt for you to review before submitting. To submit them right away, use =M-x agent-shell-annotation-submit-all=.
 
 Annotations follow their text when a file is reverted or a diff is refreshed. If the text changes, or it is unclear which of several identical lines a comment was about, the comment is labelled as stale. It is still sent along with the text as it was. Annotations are not saved, so you are asked before killing an annotated buffer or exiting Emacs.
 
@@ -1482,6 +1482,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-annotation-mode                             | Minor mode active in buffers with annotations.                                 |
 |                                                       | agent-shell-annotation-next                             | Move to the next annotation.                                                   |
 |                                                       | agent-shell-annotation-previous                         | Move to the previous annotation.                                               |
+|                                                       | agent-shell-annotation-submit-all                       | Submit all annotations in the current buffer to the project's shell.           |
 |                                                       | agent-shell-anthropic-start-claude-code                 | Start an interactive Claude Agent shell.                                       |
 |                                                       | agent-shell-antigravity-start-agent                     | Start an interactive Antigravity agent shell.                                  |
 |                                                       | agent-shell-artist-cancel                               | Discard the scratch art and close the buffer.                                  |
