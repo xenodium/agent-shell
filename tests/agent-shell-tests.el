@@ -5901,27 +5901,24 @@ It doesn't fall back to a new session, and records the session so
 
 (ert-deftest agent-shell--format-session-date-test ()
   "Test `agent-shell--format-session-date' humanizes timestamps."
-  ;; Pin timezone to UTC so assertions are deterministic.
-  (let ((orig-tz (getenv "TZ")))
+  ;; Pin timezone to UTC and the current time so assertions are deterministic.
+  (let ((orig-tz (getenv "TZ"))
+        (now (date-to-time "2026-06-15T12:00:00Z")))
     (unwind-protect
-        (progn
+        (cl-letf (((symbol-function 'current-time) (lambda () now)))
           (set-time-zone-rule "UTC")
           ;; Today
-          (let* ((now (current-time))
-                 (today-iso (format-time-string "%Y-%m-%dT10:30:00Z" now)))
-            (should (equal (agent-shell--format-session-date today-iso)
-                           "Today, 10:30")))
+          (should (equal (agent-shell--format-session-date "2026-06-15T10:30:00Z")
+                         "Today, 10:30"))
           ;; Yesterday
-          (let* ((yesterday (time-subtract (current-time) (* 24 60 60)))
-                 (yesterday-iso (format-time-string "%Y-%m-%dT15:45:00Z" yesterday)))
-            (should (equal (agent-shell--format-session-date yesterday-iso)
-                           "Yesterday, 15:45")))
+          (should (equal (agent-shell--format-session-date "2026-06-14T15:45:00Z")
+                         "Yesterday, 15:45"))
           ;; Same year, older
-          (should (string-match-p "^[A-Z][a-z]+ [0-9]+, [0-9]+:[0-9]+"
-                                   (agent-shell--format-session-date "2026-01-05T09:00:00Z")))
+          (should (equal (agent-shell--format-session-date "2026-01-05T09:00:00Z")
+                         "Jan 05, 09:00"))
           ;; Different year
-          (should (string-match-p "^[A-Z][a-z]+ [0-9]+, [0-9]\\{4\\}"
-                                   (agent-shell--format-session-date "2025-06-15T12:00:00Z")))
+          (should (equal (agent-shell--format-session-date "2025-06-15T12:00:00Z")
+                         "Jun 15, 2025"))
           ;; Invalid input falls back gracefully
           (should (equal (agent-shell--format-session-date "not-a-date")
                          "not-a-date")))
