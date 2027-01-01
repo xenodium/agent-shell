@@ -64,6 +64,7 @@
 (require 'agent-shell-faces)
 (require 'agent-shell-markdown)
 (require 'agent-shell-antigravity)
+(require 'agent-shell-annotation)
 (require 'agent-shell-anthropic)
 (require 'agent-shell-auggie)
 (require 'agent-shell-block-motion)
@@ -603,11 +604,12 @@ When `agent-shell-confirm-interrupt' is nil, skip the prompt and return t."
   (or (not agent-shell-confirm-interrupt)
       (y-or-n-p "Interrupt?")))
 
-(defcustom agent-shell-context-sources '(files region error line)
+(defcustom agent-shell-context-sources '(annotations files region error line)
   "Sources to consider when determining \\<agent-shell-mode-map>\\[agent-shell] automatic context.
 
 Each element can be:
-- A symbol: `files', `region', `error', or `line'
+- A symbol: `annotations' (see `agent-shell-annotate'), `files', `region',
+  `error', or `line'
 - A function: Should return context or nil.  Called with no arguments
   or, if it accepts one, with an alist:
 
@@ -620,7 +622,8 @@ Each element can be:
       (format \"For %s\" (map-elt data :shell-buffer)))
 
 Sources are checked in order until one returns non-nil."
-  :type '(repeat (choice (const :tag "Buffer files" files)
+  :type '(repeat (choice (const :tag "Buffer annotations" annotations)
+                         (const :tag "Buffer files" files)
                          (const :tag "Selected region" region)
                          (const :tag "Error at point" error)
                          (const :tag "Current line" line)
@@ -1926,7 +1929,9 @@ marker stack, so \\[xref-go-back] comes back, as from any other jump."
                  (text (agent-shell--context :shell-buffer shell-buffer)))
             (agent-shell--display-viewport-when-ready
              :shell-buffer shell-buffer
-             :append text)))
+             ;; Nil would have the viewport look for context again,
+             ;; repeating questions already answered.
+             :append (or text ""))))
       (cond (switch-to-shell
              (let* ((shell-buffer (agent-shell--read-shell-buffer
                                    :prompt "Switch to shell: "))
@@ -12197,6 +12202,7 @@ Returns an alist with insertion details or nil otherwise:
                 (narrow-to-region insert-start insert-end)
                 ;; TODO: Render prompt markdown?
                 ))
+            (agent-shell-annotation--clear-from-context-text text)
             (if submit
                 (shell-maker-submit)
               ;; Land above the inserted text, ready to ask about it.
@@ -12317,7 +12323,8 @@ With \\[universal-argument] \\[universal-argument] prefix ARG, prompt to pick an
           (agent-shell-insert :text text :shell-buffer shell-buffer)
         (with-current-buffer shell-buffer
           (agent-shell-prompt-queue
-           (agent-shell--prompt-queue-read :initial (concat text "\n\n")))))))))
+           (agent-shell--prompt-queue-read :initial (concat text "\n\n"))))
+        (agent-shell-annotation--clear-from-context-text text))))))
 
 (cl-defun agent-shell--get-region-context (&key deactivate no-error agent-cwd)
   "Get region as insertable text, ready for sending to agent.
@@ -12580,7 +12587,7 @@ Uses AGENT-CWD to shorten file paths where necessary."
 
 Uses optional SHELL-BUFFER to make paths relative to shell project.
 
-Context could be either a region or error at point or files.
+Context could be either annotations, a region or error at point or files.
 The sources checked are controlled by `agent-shell-context-sources'."
   (unless (and (derived-mode-p 'agent-shell-mode)
                (not (region-active-p)))
@@ -12590,6 +12597,12 @@ The sources checked are controlled by `agent-shell-context-sources'."
       (seq-some
        (lambda (source)
          (pcase source
+           ('annotations (when-let* ((text (agent-shell-annotation--make-buffer-context-text
+                                            :agent-cwd agent-cwd))
+                                     ((y-or-n-p
+                                       (format "Send %s? "
+                                               (agent-shell-annotation--buffer-count-label-text)))))
+                           text))
            ('files (agent-shell--get-files-context
                     :files (agent-shell--buffer-files :obvious t)
                     :agent-cwd agent-cwd))

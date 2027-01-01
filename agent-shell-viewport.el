@@ -48,6 +48,7 @@
   (require 'cl-lib))
 
 (declare-function agent-shell--block-quote "agent-shell")
+(declare-function agent-shell-annotation--clear-from-context-text "agent-shell-annotation")
 (declare-function agent-shell--current-shell "agent-shell")
 (declare-function agent-shell--display-buffer "agent-shell")
 (declare-function agent-shell--get-region "agent-shell")
@@ -227,6 +228,7 @@ Returns an alist with insertion details or nil otherwise:
               (setq insert-start (map-elt appended :start)
                     insert-end (map-elt appended :end)
                     location (map-elt appended :landing)))))))
+      (agent-shell-annotation--clear-from-context-text text)
       (agent-shell--display-buffer viewport-buffer)
       ;; A window already showing the buffer keeps its own point, which
       ;; the content wipe above moved to the start.

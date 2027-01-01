@@ -214,6 +214,30 @@ where boxes are not rendered, it falls back to inverse video so the
 label stays visible."
   :group 'agent-shell-faces)
 
+
+;;; Annotations
+
+(defface agent-shell-annotation-selected-text
+  '((t :inherit highlight :extend t))
+  "Face for annotated text when point is on it."
+  :group 'agent-shell-faces)
+
+(defface agent-shell-annotation-card-bar
+  '((t :inherit agent-shell-secondary :inverse-video t))
+  "Face for the bar on the left of an annotation's card."
+  :group 'agent-shell-faces)
+
+(defface agent-shell-annotation-card-me-label
+  '((t :inherit (bold font-lock-keyword-face)))
+  "Face for the \"Me\" label in an annotation's card."
+  :group 'agent-shell-faces)
+
+(defface agent-shell-annotation-card
+  '((((background light)) :background "grey92" :extend t)
+    (((background dark)) :background "grey23" :extend t))
+  "Face for the card showing an annotation's comment below its text."
+  :group 'agent-shell-faces)
+
 (provide 'agent-shell-faces)
 
 ;;; agent-shell-faces.el ends here

@@ -1089,6 +1089,14 @@ Alternatively, =M-x yank-media= pastes a clipboard image with no external progra
 
 Drag a file from your file manager (or =dired=) onto a shell or viewport buffer to attach it to the prompt, the same way a pasted image is. Images get a preview; any other file is attached as an =@path= link.
 
+*** Annotating buffers
+
+Comment on the current line (or region) of a buffer with =M-x agent-shell-annotate=. This works on files, diffs (Magit's included), and most other buffers. Comments are shown below the lines they are about. Invoke it again on an annotated line to edit the comment.
+
+When ready, invoke =M-x agent-shell= from the annotated buffer. It offers to send your comments, along with the lines they are about, to the shell's prompt for you to review before submitting.
+
+Annotations follow their text when a file is reverted or a diff is refreshed. If the text changes, or it is unclear which of several identical lines a comment was about, the comment is labelled as stale. It is still sent along with the text as it was. Annotations are not saved, so you are asked before killing an annotated buffer or exiting Emacs.
+
 *** Inhibiting minor modes during file writes
 
 Some minor modes (for example, =aggressive-indent-mode=) can interfere with an agent's edits.  Agent Shell can temporarily disable selected per-buffer minor modes while applying edits.
@@ -1467,6 +1475,13 @@ always go to Evil modes if you need to with ~C-z~).
 | Binding                                               | Command                                                 | Description                                                                    |
 |-------------------------------------------------------+---------------------------------------------------------+--------------------------------------------------------------------------------|
 |                                                       | agent-shell                                             | Start or reuse an existing agent shell.                                        |
+|                                                       | agent-shell-annotate                                    | Annotate the region, or the current line, with a comment.                      |
+|                                                       | agent-shell-annotation-add                              | Annotate the region, or the current line, with a comment.                      |
+|                                                       | agent-shell-annotation-clear-all                        | Delete all annotations in the current buffer.                                  |
+|                                                       | agent-shell-annotation-delete                           | Delete the annotation at point.                                                |
+|                                                       | agent-shell-annotation-mode                             | Minor mode active in buffers with annotations.                                 |
+|                                                       | agent-shell-annotation-next                             | Move to the next annotation.                                                   |
+|                                                       | agent-shell-annotation-previous                         | Move to the previous annotation.                                               |
 |                                                       | agent-shell-anthropic-start-claude-code                 | Start an interactive Claude Agent shell.                                       |
 |                                                       | agent-shell-antigravity-start-agent                     | Start an interactive Antigravity agent shell.                                  |
 |                                                       | agent-shell-artist-cancel                               | Discard the scratch art and close the buffer.                                  |

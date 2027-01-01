@@ -613,34 +613,62 @@ Added to `kill-emacs-query-functions' when a shell starts."
                             (agent-shell-buffers))))
     (or noninteractive
         (not shells)
-        (with-current-buffer-window
-         (get-buffer-create "*agent-shell queued prompts*")
-         '(display-buffer-at-bottom
-           (dedicated . t)
-           (window-height . fit-window-to-buffer)
-           (preserve-size . (nil . t)))
-         (lambda (window _value)
-           (let ((exit (with-selected-window window
-                         (y-or-n-p "agent-shell: Queued prompts not sent yet.  Exit anyway?"))))
-             ;; Kept on decline, so its shell names can be followed.
-             (when (and exit (window-live-p window))
-               (quit-restore-window window 'kill))
-             exit))
-         (special-mode)
-         (let ((inhibit-read-only t))
-           (insert (mapconcat (lambda (shell-buffer)
-                                (format "%s
+        (agent-shell--confirm-exit
+         :prompt "agent-shell: Queued prompts not sent yet.  Exit anyway?"
+         :listing-name "*agent-shell queued prompts*"
+         :entries (seq-map (lambda (shell-buffer)
+                             (list (cons :buffer shell-buffer)
+                                   (cons :summary (with-current-buffer shell-buffer
+                                                    (agent-shell--prompt-queue-summary)))))
+                           shells)
+         :display-function #'agent-shell--display-buffer
+         :help "Switch to shell"))))
+
+(cl-defun agent-shell--confirm-exit (&key prompt listing-name entries display-function help)
+  "Ask PROMPT while a window lists ENTRIES, returning non-nil to exit.
+
+The window shows a buffer named LISTING-NAME, much like
+`save-buffers-kill-emacs' does for live processes.  Declining keeps it,
+where RET or a click on a buffer name calls DISPLAY-FUNCTION with that
+buffer and \\`q' closes it.  HELP describes doing so.
+
+ENTRIES is a list of alists with a :buffer and a :summary.  For example,
+
+  (((:buffer . #<buffer foo.el>)
+    (:summary . \"Comments: 1\")))
+
+lists:
+
+  foo.el
+
+  Comments: 1"
+  (with-current-buffer-window
+   (get-buffer-create listing-name)
+   '(display-buffer-at-bottom
+     (dedicated . t)
+     (window-height . fit-window-to-buffer)
+     (preserve-size . (nil . t)))
+   (lambda (window _value)
+     (let ((exit (with-selected-window window
+                   (y-or-n-p prompt))))
+       ;; Kept on decline, so its buffer names can be followed.
+       (when (and exit (window-live-p window))
+         (quit-restore-window window 'kill))
+       exit))
+   (special-mode)
+   (let ((inhibit-read-only t))
+     (insert (mapconcat (lambda (entry)
+                          (format "%s
 
 %s"
-                                        (buttonize (buffer-name shell-buffer)
-                                                   (lambda (_)
-                                                     (agent-shell--display-buffer shell-buffer))
-                                                   nil
-                                                   "Switch to shell")
-                                        (with-current-buffer shell-buffer
-                                          (agent-shell--prompt-queue-summary))))
-                              shells
-                              "\n\n")))))))
+                                  (buttonize (buffer-name (map-elt entry :buffer))
+                                             (lambda (_)
+                                               (funcall display-function (map-elt entry :buffer)))
+                                             nil
+                                             help)
+                                  (map-elt entry :summary)))
+                        entries
+                        "\n\n")))))
 
 (provide 'agent-shell-prompt-queue)
 
