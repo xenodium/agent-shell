@@ -1242,6 +1242,7 @@ always go to Evil modes if you need to with ~C-z~).
 |--------------------------------------------------+---------------------------------------------------------------------------------|
 | agent-shell-activity-group-expand-by-default     | When activity group sections should be expanded.                                |
 | agent-shell-agent-configs                        | The known agent configurations.                                                 |
+| agent-shell-annotation-mode-hook                 | Hook run after entering or leaving ‘agent-shell-annotation-mode’.               |
 | agent-shell-anthropic-authentication             | Configuration for Anthropic authentication.                                     |
 | agent-shell-anthropic-claude-acp-command         | Command and parameters for the Anthropic Claude client.                         |
 | agent-shell-anthropic-claude-acp-update-command  | Command and parameters to update the Anthropic Claude client.                   |
@@ -1277,7 +1278,7 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-command-code-environment             | Environment variables for the Command Code ACP server.                          |
 | agent-shell-command-code-update-command          | Command and parameters to update the Command Code client.                       |
 | agent-shell-command-completion-enabled           | Non-nil pops agent command completion as / is typed.                            |
-| agent-shell-command-completion-position          | Complete =/= at the start of input (default), or anywhere after whitespace with =anywhere=. |
+| agent-shell-command-completion-position          | Where typing / pops agent command completion.                                   |
 | agent-shell-command-prefix                       | Prefix to apply when executing agent commands and shell commands.               |
 | agent-shell-completion-mode-hook                 | Hook run after entering or leaving ‘agent-shell-completion-mode’.               |
 | agent-shell-confirm-interrupt                    | Whether to prompt for confirmation before interrupting.                         |
@@ -1338,7 +1339,7 @@ always go to Evil modes if you need to with ~C-z~).
 | agent-shell-list-edit-mode-hook                  | Hook run after entering or leaving ‘agent-shell-list-edit-mode’.                |
 | agent-shell-maki-acp-command                     | Command and parameters for the Maki ACP server.                                 |
 | agent-shell-maki-default-config-options          | Default Maki config options as an alist of (OPTION . VALUE).                    |
-| agent-shell-maki-default-model-id                | Default Maki model ID (in `provider/model-id' format), or nil.                  |
+| agent-shell-maki-default-model-id                | Default Maki model ID (in ‘provider/model-id’ format), or nil.                  |
 | agent-shell-maki-default-session-mode-id         | Default Maki session mode ID (such as "build" or "plan"), or nil.               |
 | agent-shell-maki-environment                     | Environment variables for the Maki ACP server.                                  |
 | agent-shell-markdown-render-function             | Function called to render markdown in the current narrowed buffer.              |
@@ -1494,6 +1495,16 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-artist-previous-history                     | Show older art from `agent-shell-artist-history-ring'.                         |
 |                                                       | agent-shell-auggie-start-agent                          | Start an interactive Auggie agent shell.                                       |
 | C-M-u                                                 | agent-shell-backward-up-item                            | Go to the start of the item point navigated into.                              |
+|                                                       | agent-shell-buffer-list-kill                            | Kill the marked shells, or the shell at point if none are marked.              |
+|                                                       | agent-shell-buffer-list-mark                            | Mark the shell at point and move to the next line.                             |
+|                                                       | agent-shell-buffer-list-mark-all                        | Mark all shells.                                                               |
+|                                                       | agent-shell-buffer-list-mode                            | Major mode listing agent shells, as shown by `agent-shell-list-buffers'.       |
+|                                                       | agent-shell-buffer-list-rename                          | Rename the session of the marked shell, or the shell at point if none.         |
+|                                                       | agent-shell-buffer-list-toggle-full-names               | Toggle between short and full buffer names in the shell list.                  |
+|                                                       | agent-shell-buffer-list-toggle-marks                    | Mark the unmarked shells and unmark the marked ones.                           |
+|                                                       | agent-shell-buffer-list-unmark                          | Unmark the shell at point and move to the next line.                           |
+|                                                       | agent-shell-buffer-list-unmark-all                      | Unmark all shells.                                                             |
+|                                                       | agent-shell-buffer-list-visit                           | Switch to the shell at point.                                                  |
 |                                                       | agent-shell-chat-mode                                   | Toggle chat-style `Me'/agent labels in the current `agent-shell' buffer.       |
 |                                                       | agent-shell-cline-start-agent                           | Start an interactive Cline agent shell.                                        |
 |                                                       | agent-shell-codebuddy-start-agent                       | Start an interactive CodeBuddy agent shell.                                    |
@@ -1534,6 +1545,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-junie-start-agent                           | Start an interactive Junie agent shell.                                        |
 |                                                       | agent-shell-kimi-start-agent                            | Start an interactive Kimi Code agent shell.                                    |
 |                                                       | agent-shell-kiro-start-agent                            | Start an interactive Kiro agent shell.                                         |
+|                                                       | agent-shell-list-buffers                                | Display a list of all agent shells, with their status, activity and title.     |
 |                                                       | agent-shell-list-edit-dedent-line                       | De-indent the current list item.                                               |
 |                                                       | agent-shell-list-edit-indent-line                       | Indent the current list item.                                                  |
 |                                                       | agent-shell-list-edit-mode                              | Minor mode for editing markdown-style lists.                                   |
@@ -1552,7 +1564,7 @@ always go to Evil modes if you need to with ~C-z~).
 |                                                       | agent-shell-mode                                        | Major mode for agent shell.                                                    |
 |                                                       | agent-shell-narrow-to-block                             | Narrow to the last COUNT navigatable blocks in the current buffer.             |
 |                                                       | agent-shell-new-downloads-shell                         | Start a new agent shell in ~/Downloads.                                        |
-|                                                       | agent-shell-new-shell                                   | Start a new agent shell.                                                       |
+|                                                       | agent-shell-new-shell                                   | Start a new agent shell, even if others are already open.                      |
 |                                                       | agent-shell-new-temp-shell                              | Start a new agent shell in a temporary directory.                              |
 |                                                       | agent-shell-new-worktree-shell                          | Create a new git worktree and start an agent shell in it.                      |
 | n or TAB                                              | agent-shell-next-item                                   | Go to next item.                                                               |
