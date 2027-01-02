@@ -8764,6 +8764,48 @@ interaction (e.g. \"1/2\" after switching to the latest interaction)."
           (should-not (agent-shell-viewport--position :force-refresh t)))
       (kill-buffer viewport-buffer))))
 
+(ert-deftest agent-shell-viewport-initialize-restores-running-command-preview-test ()
+  "Restore the preview on viewport reopen and refresh only while the command runs."
+  (let* ((shell (generate-new-buffer " *preview shell*"))
+         (state (agent-shell--make-state :buffer shell))
+         viewport response)
+    (unwind-protect
+        (progn
+          (map-put! state :request-count 1)
+          (map-put! state :active-requests '(prompt))
+          (agent-shell--save-tool-call
+           state "cmd" '((:group-id . "g") (:kind . "execute")
+                           (:status . "in_progress") (:command . "sleep 3")))
+          (with-current-buffer shell
+            (setq-local agent-shell--state state
+                        agent-shell-activity-group-expand-by-default 'preview)
+            (agent-shell-ui-mode 1)
+            (agent-shell-ui-update-fragment
+             (agent-shell-ui-make-fragment-model
+              :namespace-id 1 :block-id "cmd" :group-id "g" :group-label "Run a command"
+              :group-expanded nil :label-left "Command" :body "sleep 3"))
+            (setq response (buffer-string)))
+          (cl-letf (((symbol-function 'agent-shell-viewport--position) #'ignore)
+                    ((symbol-function 'agent-shell-viewport--update-header) #'ignore))
+            (setq viewport (agent-shell-viewport--buffer :shell-buffer shell))
+            (with-current-buffer viewport
+              (agent-shell-viewport-view-mode)
+              (cl-flet ((reopen ()
+                          (agent-shell-viewport--initialize :response response)
+                          (agent-shell-ui--group-preview-overlay
+                           (map-elt (agent-shell-ui--group-header-range "1-g") :start))))
+                (dotimes (_ 2)
+                  (should (equal (overlay-get (reopen) 'after-string) " · sleep 3")))
+                ;; A cancelled turn can retain an unfinished tool's record.
+                (map-put! state :active-requests nil)
+                (should-not (reopen))
+                (map-put! state :active-requests '(prompt))
+                (agent-shell--save-tool-call state "cmd" '((:status . "completed")))
+                (should-not (reopen))))))
+      (when (buffer-live-p viewport)
+        (kill-buffer viewport))
+      (kill-buffer shell))))
+
 (ert-deftest agent-shell-viewport--initialize-overrides-prompt-font-lock-face-test ()
   "The echoed viewport prompt must override copied input font-lock faces."
   (let ((agent-shell-header-style 'text)
@@ -9016,7 +9058,9 @@ agent activity), while an `agent_message_chunk' starts a fresh group."
 (ert-deftest agent-shell--activity-group-initial-expanded-test ()
   "The group expanded initial predicate."
   (dolist (case '((nil . nil)
+                  (preview . nil)
                   (t . t)
+                  (custom-non-nil . t)
                   ;; `latest' groups are born expanded and folded once done.
                   (latest . t)))
     (let ((agent-shell-activity-group-expand-by-default (car case)))
@@ -9035,7 +9079,7 @@ agent activity), while an `agent_message_chunk' starts a fresh group."
                              (plist-get args :block-id))
                        collapsed))))
       ;; Other policies never fold anything.
-      (dolist (policy '(never always))
+      (dolist (policy '(nil preview t))
         (let ((agent-shell-activity-group-expand-by-default policy))
           (agent-shell--sync-activity-group-fold :state state :group-id "activity-1")
           (should-not collapsed)

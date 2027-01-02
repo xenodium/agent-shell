@@ -1000,6 +1000,25 @@ plus its surrounding padding."
                 :from (map-elt block :start) :to (map-elt block :end))
                :end)))
 
+(defun agent-shell-ui--group-preview-overlay (start)
+  "Return the group preview overlay at header START."
+  (seq-find (lambda (overlay) (overlay-get overlay 'agent-shell-group-preview))
+            (overlays-at start)))
+
+(defun agent-shell-ui--set-group-preview (start end preview)
+  "Set or clear the folded header suffix PREVIEW at START to END."
+  (let ((overlay (agent-shell-ui--group-preview-overlay start)))
+    (if preview
+        (let ((overlay (or overlay (make-overlay start end nil nil t))))
+          (move-overlay overlay start end)
+          (overlay-put overlay 'evaporate t)
+          (overlay-put overlay 'agent-shell-group-preview preview)
+          (overlay-put overlay 'after-string
+                       (and (map-elt (get-text-property start 'agent-shell-ui-state) :collapsed)
+                            preview)))
+      (when overlay
+        (delete-overlay overlay)))))
+
 (defun agent-shell-ui--set-indicator-collapsed (block collapsed)
   "Set BLOCK's fold indicator glyph to `▶'/`▼' to match COLLAPSED.
 Both glyphs are two columns wide, so surrounding positions do not shift."
@@ -1077,6 +1096,9 @@ collapsing closes them all.
         (agent-shell-ui--apply-own-collapsed (map-elt child :start))))
     (agent-shell-ui--set-indicator-collapsed header collapsed)
     (map-put! state :collapsed collapsed)
+    (when-let* ((overlay (agent-shell-ui--group-preview-overlay (map-elt header :start))))
+      (overlay-put overlay 'after-string
+                   (and collapsed (overlay-get overlay 'agent-shell-group-preview))))
     (put-text-property (map-elt header :start) (map-elt header :end)
                        'agent-shell-ui-state state)))
 

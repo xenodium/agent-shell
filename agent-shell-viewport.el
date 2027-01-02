@@ -57,6 +57,8 @@
 (declare-function agent-shell--context "agent-shell")
 (declare-function agent-shell--shell-buffer "agent-shell")
 (declare-function agent-shell--state "agent-shell")
+(declare-function agent-shell--active-requests-p "agent-shell")
+(declare-function agent-shell--update-activity-group-previews "agent-shell")
 (declare-function agent-shell--user-error-if-failed "agent-shell")
 (declare-function agent-shell--prompt-queue-echo "agent-shell-prompt-queue")
 (declare-function agent-shell--filter-buffer-substring "agent-shell")
@@ -426,9 +428,10 @@ Optionally set its PROMPT and RESPONSE."
   ;; Recalculate and cache position
   (agent-shell-viewport--position :force-refresh t)
   (let ((inhibit-read-only t)
-        (viewport-buffer (current-buffer)))
+        (viewport-buffer (current-buffer))
+        (shell-buffer (agent-shell-viewport--shell-buffer)))
     (erase-buffer)
-    (when-let* ((shell-buffer (agent-shell-viewport--shell-buffer)))
+    (when shell-buffer
       (with-current-buffer shell-buffer
         (unless (eq agent-shell-header-style 'graphical)
           ;; Insert newline at point-min purely for
@@ -457,7 +460,13 @@ Optionally set its PROMPT and RESPONSE."
                        'font-lock-face 'agent-shell-viewport-prompt)
          prompt)))
     (when response
-      (insert response))
+      (insert response)
+      ;; The response string carries fold state as text properties.
+      ;; Rebuild live preview overlays after copying it.
+      (when-let* (((derived-mode-p 'agent-shell-viewport-view-mode))
+                  (state (and shell-buffer (buffer-local-value 'agent-shell--state shell-buffer)))
+                  ((agent-shell--active-requests-p state)))
+        (agent-shell--update-activity-group-previews state nil viewport-buffer)))
     ;; Re-render the header from the freshly-cached position.  Without
     ;; this, callers that set content via this function (e.g.
     ;; `agent-shell-viewport-refresh' on switch) leave the header showing
