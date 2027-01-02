@@ -4812,6 +4812,26 @@ after
                  :property 'agent-shell-markdown-table-cell-start
                  :backwards t))))
 
+(ert-deftest agent-shell-markdown-table-rendered-hidden-stays-visible-once-shown ()
+  ;; A table can render while its section is collapsed, which stashes a
+  ;; hidden source.  See issue #1011.
+  (with-temp-buffer
+    (insert (propertize "| A | B |
+|---|---|
+| `1` | 2 |
+"
+                        'invisible t))
+    (agent-shell-markdown-replace-markup)
+    (let ((table (agent-shell-markdown-table-at (point-min))))
+      (should-not (text-property-not-all (map-elt table :start)
+                                         (map-elt table :end)
+                                         'invisible t)))
+    ;; Expand the section, then lay out again, as a resize does.
+    (remove-text-properties (point-min) (point-max) '(invisible nil))
+    (agent-shell-markdown-rerender-table :position (point-min))
+    (should-not (text-property-not-all (point-min) (point-max)
+                                       'invisible nil))))
+
 (ert-deftest agent-shell-markdown-table-next-cell-errors-outside-table ()
   (with-temp-buffer
     (insert "not a table at all")

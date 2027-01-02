@@ -4450,9 +4450,11 @@ leaves `docs' opening its URL on RET and the rest of the row copying
 the cell under point."
   (let ((pos start))
     (while (< pos end)
-      (let ((next (min (next-single-property-change pos 'keymap nil end)
-                       (next-single-property-change
-                        pos 'agent-shell-markdown-table-cell nil end))))
+      (let ((next (next-single-property-change
+                   pos 'keymap nil
+                   ;; Stop at the cell's end.
+                   (next-single-property-change
+                    pos 'agent-shell-markdown-table-cell nil end))))
         (when (and (get-text-property pos 'agent-shell-markdown-table-cell)
                    (not (get-text-property pos 'keymap)))
           (add-text-properties pos next
@@ -5399,6 +5401,12 @@ measurement falls back to `string-width' — fine for ASCII but
 prone to a few-pixel drift on emoji-heavy tables."
   (agent-shell-with-work-buffer
     (insert source)
+    ;; SOURCE is `invisible' when its section is collapsed.  Remove it
+    ;; from this copy, as hidden text measures 0 pixels and would stay
+    ;; hidden in a re-layout after expanding.  The table itself stays
+    ;; hidden: `agent-shell-markdown--render-table' carries the property
+    ;; over from the buffer.
+    (remove-text-properties (point-min) (point-max) '(invisible nil))
     (agent-shell-markdown--restore-face-from-font-lock-face
      (point-min) (point-max))
     ;; SOURCE inherits `field' text properties from the calling buffer
